@@ -44,7 +44,7 @@ print.lpbwcde <- function(x, ...) {
   cat(paste("Polynomial order for X point estimation  (q=)    ", x$opt$q, "\n", sep = ""))
   cat(paste("Order of derivative estimated for Y     (mu=)    ", x$opt$mu, "\n", sep = ""))
   cat(paste("Order of derivative estimated for X     (nu=)    ", x$opt$nu, "\n", sep = ""))
-  cat(paste("Kernel function                                  ", x$opt$kernel, "\n", sep = ""))
+  cat(paste("Kernel function                                  ", x$opt$kernel_type, "\n", sep = ""))
   cat(paste("Bandwidth method                                 ", x$opt$bw_type, "\n", sep = ""))
   cat("\n")
 
@@ -99,31 +99,7 @@ summary.lpbwcde <- function(object, ...) {
     sep <- args[["sep"]]
   }
 
-  if (is.null(args[["y_grid"]]) & is.null(args[["gridIndex"]])) {
-    gridIndex <- 1:nrow(x$BW)
-  } else if (is.null(args[["y_grid"]]) & !is.null(args[["gridIndex"]])) {
-    gridIndex <- args[["gridIndex"]]
-    if (is.null(gridIndex)) {
-      gridIndex <- 1:nrow(x$BW)
-    } else if (!all(gridIndex %in% 1:nrow(x$BW))) {
-      stop(paste("Option gridIndex incorrectly specified. Should be integers between 1 and ", nrow(x$BW), ".\n", sep = ""))
-    }
-  } else {
-    y_grid <- args[["y_grid"]]
-    if (is.null(y_grid)) {
-      gridIndex <- 1:nrow(x$BW)
-    } else if (!is.numeric(y_grid)) {
-      stop("Option y_grid incorrectly specified.\n")
-    } else {
-      gridIndex <- rep(NA, length(y_grid))
-      if (min(y_grid) < min(x$BW[, "y_grid"]) | max(y_grid) > max(x$BW[, "y_grid"])) {
-        warning("The reporting range exceeds the original estimation range. Option summary(..., y_grid=) should be within the estimation range specified by lpbwcde(..., y_grid=).\n")
-      }
-      for (j in 1:length(y_grid)) {
-        gridIndex[j] <- which.min(abs(x$BW[, "y_grid"] - y_grid[j]))
-      }
-    }
-  }
+  gridIndex <- .reported_grid(x$BW[, "y_grid"], args)
 
   cat("Call: lpbwcde\n\n")
 
@@ -138,7 +114,7 @@ summary.lpbwcde <- function(object, ...) {
     cat(paste("Order of derivative estimated              (mu=)    ", x$opt$mu, "\n", sep = ""))
   }
   cat(paste("Order of derivative estimated for covariates (nu=)    ", x$opt$nu, "\n", sep = ""))
-  cat(paste("Kernel function                                       ", x$opt$kernel, "\n", sep = ""))
+  cat(paste("Kernel function                                       ", x$opt$kernel_type, "\n", sep = ""))
   cat(paste("Bandwidth method                                      ", x$opt$bw_type, "\n", sep = ""))
   cat("\n")
 
@@ -214,5 +190,5 @@ summary.lpbwcde <- function(object, ...) {
 #'
 #' @export
 coef.lpbwcde <- function(object, ...) {
-  object$BW[, c("y_grid", "bw")]
+  object$BW[, c("y_grid", "bw"), drop = FALSE]
 }

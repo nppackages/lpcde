@@ -1,3 +1,11 @@
+# lpcde 1.1.0
+
+- Bandwidths now multiply each variable's own sample standard deviation. Review numerical bandwidths before reusing older scripts. Both automatic selectors use a conditional Gaussian reference.
+- The second regression uses the full outcome window and includes ties. Multivariate polynomials include all terms at each degree. Derivatives and grid values use the original units.
+- Delete-one jackknife covariance holds bandwidths and scales fixed. Singular fits and unavailable standard errors are missing. Uniform bands use the estimable part of the requested grid.
+- Optional density constraints apply to both orders and their jackknife replicates. Normalization uses trapezoidal integration over the supplied grid.
+- Incomplete rows are removed jointly. Native routines require registered symbols.
+
 # lpcde 1.0.0
 - Bumped the R and Python package versions to 1.0.0 for the GitHub modernization and cross-language alignment checkpoint.
 - Updated maintainer and author metadata, GitHub URLs, and package-level README content for the GitHub workflow.

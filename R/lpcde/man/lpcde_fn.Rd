@@ -18,7 +18,9 @@ lpcde_fn(
   nu,
   cov_flag,
   kernel_type,
-  rbc = FALSE
+  rbc = FALSE,
+  nonneg = FALSE,
+  normalize = FALSE
 )
 }
 \arguments{
@@ -51,6 +53,8 @@ construct bias-corrected point estimates. (Default is \code{q+1}.)}
 \item{kernel_type}{Kernel function choice.}
 
 \item{rbc}{Boolean for whether to return RBC estimate and standard errors.}
+
+\item{nonneg, normalize}{Apply optional density constraints.}
 }
 \value{
 Conditional density estimate at all grid points.

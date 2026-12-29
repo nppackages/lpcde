@@ -9,17 +9,16 @@
 #' Robust bias-corrected inference methods, both pointwise (confidence intervals) and
 #' uniform (confidence bands), are also implemented.
 #' @param x_data Numeric matrix/data frame, the raw data of covariates.
-#' @param y_data Numeric matrix/data frame, the raw data of independent.
-#' @param y_grid Numeric, specifies the grid of evaluation points in the y-direction. When set to default, grid
-#' points will be chosen as 0.05-0.95 percentiles of the data, with a step size of 0.05 in
-#' y-direction.
+#' @param y_data Numeric outcome vector or one-column matrix. Incomplete rows are omitted jointly.
+#' @param y_grid Numeric grid in original outcome units. The default is 19 evenly spaced
+#' points from the tenth to the ninetieth sample percentile.
 #' @param x Numeric, specifies the grid of evaluation points in the x-direction. When set to default,
 #' the evaluation point will be chosen as the median of the x data. To generate
 #' estimates for multiple conditioning values, please loop over the x values and
 #' evaluate the lpcde function at each point.
-#' @param bw Numeric, specifies the bandwidth used for estimation. Can be (1) a positive
-#' scalar (common bandwidth for all grid points); or (2) a positive numeric vector/matrix
-#' specifying bandwidths for each grid point (should be the same dimension as \code{grid}).
+#' @param bw One positive bandwidth or one per grid point. Both supplied and
+#' selected values multiply each variable's own sample standard deviation.
+#' If omitted, use \code{\link{lpbwcde}}.
 #' @param p Nonnegative integer, specifies the order of the local polynomial for \code{Y} used to
 #' construct point estimates. (Default is \code{2}.)
 #' @param q Nonnegative integer, specifies the order of the local polynomial for \code{X} used to
@@ -30,23 +29,24 @@
 #' construct bias-corrected point estimates. (Default is \code{q+1}.)
 #' @param mu Nonnegative integer, specifies the derivative with respect to \code{Y} of the
 #' distribution function to be estimated. \code{0} for the distribution function,
-#' \code{1} (default) for the density funtion, etc.
-#' @param nu Nonnegative integer, specifies the derivative with respect to \code{X} of the
-#' distribution function to be estimated. Default value is \code{0}.
-#' @param rbc Boolean. TRUE (default) for rbc calcuations, required for valid uniform inference.
+#' \code{1} (default) for the density function, etc.
+#' @param nu Nonnegative total derivative order in the covariates (default 0).
+#' For multiple covariates the result sums each partial derivative of this total
+#' order once, expressed in the original coordinates.
+#' @param rbc Boolean. TRUE (default) for bias correction, required for valid uniform inference.
 #' @param kernel_type String, specifies the kernel function, should be one of
 #' \code{"triangular"}, \code{"uniform"}, and \code{"epanechnikov"}(default).
 # @param var_type String, specifies the type of variance estimator to be used.
 # choose from \code{"ustat"} or \code{"asymp"}.
-#' @param bw_type String, specifies the method for data-driven bandwidth selection. This option will be
-#'   ignored if \code{bw} is provided. Implementable with \code{"mse-dpi"} (default, mean squared error-optimal
-#'   bandwidth selected for each grid point)
-# or (2) \code{"mse-rot"} (rule-of-thumb bandwidth with Gaussian
-# reference model).
+#' @param bw_type Gaussian-reference rule of thumb. Use \code{"imse-rot"} (default)
+#' for one common bandwidth or \code{"mse-rot"} for a bandwidth at each point.
 #' @param ng Int, number of grid points to be used. generates evenly space points over the support of the data.
 #' @param grid_spacing String, If equal to "quantile" will generate quantile-spaced grid evaluation points, otherwise will generate equally spaced points.
-#' @param normalize Boolean, False (default) returns original estimator, True normalizes estimates to integrate to 1.
-#' @param nonneg Boolean, False (default) returns original estimator, True returns maximum of estimate and 0.
+#' @param normalize If TRUE, divide each density fit and its deletion replicates by
+#' their respective trapezoidal integrals on the sorted grid. Supply at least two
+#' distinct points without duplicates. Missing or nonpositive mass gives missing results.
+#' @param nonneg If TRUE, truncate each density fit and its deletion replicates at zero
+#' before any normalization. Both options require \code{mu=1} and \code{nu=0}.
 #' @param cov_flag String, specifies covariance computation. Must be one of "full" (default), "diag" or "off".
 #' @return
 #' \item{Estimate}{ A matrix containing (1) \code{grid} (grid points),\cr
@@ -55,20 +55,30 @@
 #' (4) \code{est_RBC} (point estimates with p_RBC-th and q_RBC-th order local polynomial),\cr
 #' (5) \code{se} (standard error corresponding to \code{est}. Set to NA if cov_flag="off").
 #' (6) \code{se_RBC} (standard error corresponding to \code{est_RBC}). Set to NA if cov_flag="off"}
-#' \item{CovMat}{The variance-covariance matrix corresponding to \code{est}. Will be 0 if cov_flag="off" or a diagonal matrix if cov_flag="diag".}
+#' \item{CovMat}{Conventional and bias-corrected jackknife covariance matrices.
+#' Uncomputed entries are missing.}
+#' \item{eff_n}{Counts in the joint window including its endpoints.}
+#' \item{singular_flag}{Whether any estimate or requested standard error is unavailable.}
 #' \item{opt}{A list containing options passed to the function.}
-#' @details Bias correction is only used for the construction of confidence intervals/bands, but not for point estimation.
+#' @details The first regression uses inclusive outcome indicators. The second uses
+#' all rows in the outcome window, including those outside the covariate window.
+#' The delete-one jackknife holds scales, evaluation points and bandwidths fixed.
+#' Missing estimates or standard errors signal unidentified fits. Joint counts at
+#' most five trigger a warning. Uniform bands require full covariance and use
+#' the estimable part of the requested grid. A positive standard error is needed
+#' for studentization. Constrained fits near zero can have nonregular inference.
+#'
 #' The point estimates, denoted by \code{est}, are constructed using local polynomial estimates of order \code{p} and \code{q},
 #'  while the centering of the confidence intervals/bands, denoted by \code{est_RBC},
 #'  are constructed using local polynomial estimates of order
 #'  \code{p_RBC} and \code{q_RBC}. The confidence intervals/bands take the form:
 #'  \code{[est_RBC - cv * SE(est_RBC) , est_RBC + cv * SE(est_RBC)]}, where \code{cv} denotes
-#'  the appropriate critical value and \code{SE(est_RBC)} denotes an standard error estimate for
+#'  the appropriate critical value and \code{SE(est_RBC)} denotes a standard error estimate for
 #'  the centering of the confidence interval/band. As a result, the confidence intervals/bands
 #'  may not be centered at the point estimates because they have been bias-corrected.
 #'  Setting \code{p_RBC} equal to \code{p} and \code{q_RBC} to \code{q}, results on centered
 #'  at the point estimate confidence intervals/bands, but requires undersmoothing for
-#'  valid inference (i.e., (I)MSE-optimal bandwdith for the density point estimator cannot
+#'  valid inference (i.e., (I)MSE-optimal bandwidth for the density point estimator cannot
 #'  be used). Hence the bandwidth would need to be specified manually when \code{q=p},
 #'  and the point estimates will not be (I)MSE optimal. See Cattaneo, Jansson and Ma
 #'  (2020a, 2020b) for details, and also Calonico, Cattaneo, and Farrell (2018, 2020)
@@ -115,233 +125,47 @@ lpcde <- function(x_data, y_data, y_grid = NULL, x = NULL, bw = NULL, p = NULL, 
                   normalize = FALSE, nonneg = FALSE, grid_spacing = "",
                   kernel_type = c("epanechnikov", "triangular", "uniform"),
                   bw_type = NULL) {
-  ################################################################################
-  # Error Checking
-  ################################################################################
-  # data
-  y_data <- as.matrix(y_data)
-  if (any(is.na(y_data))) {
-    warning(paste(sum(is.na(y_data)), " missing ", switch((sum(is.na(y_data)) > 1) + 1,
-      "observation is",
-      "observations are"
-    ), " ignored.\n", sep = ""))
-    y_data <- y_data[!is.na(y_data)]
+  inputs <- .sample_inputs(x_data, y_data, x, y_grid, ng, grid_spacing, p, q, mu, nu,
+                           kernel_type, bw)
+  x_data <- inputs$x_data
+  y_data <- inputs$y_data
+  x <- inputs$x
+  y_grid <- inputs$y_grid
+  ng <- length(y_grid)
+  p <- inputs$p
+  q <- inputs$q
+  mu <- inputs$mu
+  nu <- inputs$nu
+  kernel_type <- inputs$kernel_type
+  cov_flag <- match.arg(tolower(cov_flag[1]), c("full", "diag", "off"))
+  if (!.flag(rbc)) {
+    p_RBC <- p
+    q_RBC <- q
   }
-
-  n <- length(y_data)
-  if (!is.numeric(y_data) | length(y_data) == 0) {
-    stop("Data should be numeric, and cannot be empty.\n")
-  }
-
-  x_data <- as.matrix(x_data)
-  if (any(is.na(x_data))) {
-    warning(paste(sum(is.na(x_data)), " missing ", switch((sum(is.na(x_data)) > 1) + 1,
-      "observation is",
-      "observations are"
-    ), " ignored.\n", sep = ""))
-    x_data <- x_data[!is.na(x_data)]
-  }
-
-  n <- ncol(x_data)
-  if (!is.numeric(x_data) | length(x_data) == 0) {
-    stop("Data should be numeric, and cannot be empty.\n")
-  }
-
-  if (length(cov_flag) == 0) {
-    cov_flag <- "full"
+  if (is.null(p_RBC)) p_RBC <- p + 1
+  if (is.null(q_RBC)) q_RBC <- q + 1
+  if (.check_order(p_RBC) < p || .check_order(q_RBC, if (ncol(x_data) > 1) 4 else 20) < q)
+    stop("RBC orders must be at least as large as estimation orders.")
+  if ((.flag(nonneg) | .flag(normalize)) && (mu != 1 || nu != 0))
+    stop("Constraints require density estimation (mu=1, nu=0).")
+  if (is.null(bw)) {
+    if (is.null(bw_type)) bw_type <- "imse-rot"
+    bw_type <- match.arg(tolower(bw_type[1]), c("imse-rot", "mse-rot"))
+    bw <- do.call(.select_bw, c(inputs, list(bw_type = bw_type, regularize = TRUE)))
   } else {
-    cov_flag <- cov_flag[1]
-    if (!cov_flag %in% c("full", "diag", "off")) {
-      stop("Incorrect covariance estimation flag provided. Please see the documentation on available options.")
-    }
+    if (!is.numeric(bw) || !length(bw) || any(!is.finite(bw)) || any(bw <= 0) ||
+        (is.matrix(bw) && min(dim(bw)) > 1)) stop("Bandwidths must be finite and positive.")
+    if (!length(bw) %in% c(1, ng)) stop("Supply one bandwidth or one per grid point.")
+    bw <- rep(as.vector(bw), length.out = ng)
+    bw_type <- "user provided"
   }
-
-
-  # sd_y = stats::sd(y_data)
-  # sd_x = apply(x_data, 2, stats::sd)
-  # mx = apply(x_data, 2, mean)
-  # my = mean(y_data)
-  # y_data = (y_data)/sd_y
-  # x_data = x_data/sd_x
-  # grid
-  if (length(y_grid) == 0) {
-    if (grid_spacing == "quantile") {
-      if (length(bw) >= 2) {
-        y_grid <- stats::quantile(y_data, seq(from = 0.1, to = 0.9, length.out = length(bw)))
-        ng <- length(y_grid)
-      } else {
-        if (length(ng) == 1) {
-          y_grid <- stats::quantile(y_data, seq(from = 0.1, to = 0.9, length.out = ng))
-        } else {
-          y_grid <- stats::quantile(y_data, seq(from = 0.1, to = 0.9, length.out = 19))
-          ng <- 19
-        }
-      }
-    } else {
-      gmin <- stats::quantile(y_data, probs = 0.1)
-      gmax <- stats::quantile(y_data, probs = 0.9)
-      if (length(bw) >= 2) {
-        y_grid <- seq(gmin, gmax, length.out = length(bw))
-        ng <- length(y_grid)
-      } else {
-        if (length(ng) == 1) {
-          y_grid <- seq(gmin, gmax, length.out = ng)
-        } else {
-          y_grid <- seq(gmin, gmax, length.out = 19)
-          ng <- 19
-        }
-      }
-    }
-  } else {
-    y_grid <- as.vector(y_grid)
-    ng <- length(y_grid)
-    if (!is.numeric(y_grid)) {
-      stop("Y grid points should be numeric.\n")
-    }
-  }
-
-  # evaluation point
-  if (length(x) == 0) {
-    x <- as.vector(apply(x_data, 2, stats::median))
-  } else {
-    x <- as.vector(x)
-    if (!is.numeric(x)) {
-      stop("Evaluation point should be numeric.\n")
-    }
-  }
-
-  # p
-  if (length(p) == 0) {
-    if (length(mu) == 0) {
-      p <- 2
-    } else {
-      p <- mu + 1
-    }
-  } else if ((length(p) != 1) | !(p[1] %in% 0:20)) {
-    stop("Polynomial order p incorrectly specified.\n")
-  }
-
-  # q
-  if (length(q) == 0) {
-    if (length(nu) == 0) {
-      q <- 1
-    } else {
-      q <- nu + 1
-    }
-  } else if ((length(q) != 1) | !(q[1] %in% c(0:20))) {
-    stop("Polynomial order (for bias correction) q incorrectly specified.\n")
-  }
-
-  # p_RBC
-  if (length(p_RBC) == 0) {
-    p_RBC <- p + 1
-  } else if ((length(p_RBC) != 1) | !(p_RBC[1] %in% c(0:20)) | (p_RBC[1] < p)) {
-    stop("Polynomial order (for bias correction) q incorrectly specified.\n")
-  }
-  # q_RBC
-  if (length(q_RBC) == 0) {
-    q_RBC <- q + 1
-  } else if ((length(q_RBC) != 1) | !(q_RBC[1] %in% c(0:20)) | (q_RBC[1] < q)) {
-    stop("Polynomial order (for bias correction) q incorrectly specified.\n")
-  }
-
-  if (p_RBC == p && q_RBC == q) {
-    warning("RBC polynomial order same as estimation order. No Bias Correction Implemented.\n")
-  }
-
-  # mu
-  if (length(mu) == 0) {
-    mu <- min(1, p)
-  } else if ((length(mu) != 1) | !(mu[1] %in% c(0:20)) | (mu[1] > p)) {
-    stop("Derivative order v incorrectly specified.\n")
-  }
-
-  # nu
-  if (length(nu) == 0) {
-    nu <- min(0, q)
-  } else if ((length(nu) != 1) | !(nu[1] %in% c(0:20)) | (nu[1] > q)) {
-    stop("Derivative order v incorrectly specified.\n")
-  }
-
-  # kernel_type
-  if (length(kernel_type) == 0) {
-    kernel_type <- "epanechnikov"
-  } else {
-    kernel_type <- tolower(kernel_type)
-    kernel_type <- kernel_type[1]
-    if (!kernel_type %in% c("triangular", "uniform", "epanechnikov")) {
-      stop("Kernel function incorrectly specified.\n")
-    }
-  }
-
-  # bw
-  if (length(bw) == 0) {
-    if (length(bw_type) == 0) {
-      bw_type <- "imse-rot"
-      bw <- lpbwcde(
-        y_data = y_data, x_data = x_data, x = x, y_grid = y_grid, p = p, q = q, mu = mu,
-        nu = nu, kernel_type = kernel_type, bw_type = bw_type
-      )$BW[, 2]
-    } else {
-      bw_type <- tolower(bw_type[1])
-      bw <- lpbwcde(
-        y_data = y_data, x_data = x_data, x = x, y_grid = y_grid, p = p, q = q, mu = mu,
-        nu = nu, kernel_type = kernel_type, bw_type = bw_type
-      )$BW[, 2]
-    }
-    if (!bw_type %in% c("mse-rot", "imse-rot")) {
-      stop("Incorrect bandwidth selection method specified.\n")
-    }
-  } else if (length(bw) == 1) {
-    if (!is.numeric(bw) | bw <= 0) {
-      stop("Bandwidth incorrectly specified.\n")
-    } else {
-      bw <- rep(bw, ng)
-      bw_type <- "user provided"
-    }
-  } else {
-    bw <- as.vector(bw)
-    if (!is.numeric(bw)) {
-      stop("Bandwidth incorrectly specified.\n")
-    } else if (length(bw) != ng) {
-      stop("Bandwidth has to be the same length as grid.\n")
-    } else {
-      bw_type <- "user provided"
-    }
-  }
-
-  ################################################################################
-  # Point Estimation and Standard Error
-  ################################################################################
-
-  lpcdest <- lpcde_fn(
-    y_data = y_data, x_data = x_data, y_grid = y_grid,
-    x = x, p = p, q = q, p_RBC = p_RBC, q_RBC = q_RBC,
-    bw = bw, mu = mu, nu = nu, cov_flag = cov_flag,
-    kernel_type = kernel_type, rbc = rbc
-  )
-  rownames(lpcdest$est) <- 1:ng
-
-  ################################################################################
-  # Normalizing
-  ################################################################################
-
-  if (nonneg == TRUE) {
-    lpcdest$est[, 3] <- replace(lpcdest$est[, 3], lpcdest$est[, 3] < 0, 0)
-  }
-  if (normalize == TRUE) {
-    grid_diff <- c(diff(y_grid), diff(utils::tail(y_grid, 2)))
-    c <- sum(lpcdest$est[, 3] * grid_diff)
-    lpcdest$est[, 3] <- lpcdest$est[, 3] / c
-  }
-
-  ################################################################################
-  # Return
-  ################################################################################
+  lpcdest <- lpcde_fn(y_data, x_data, y_grid, x, p, q, p_RBC, q_RBC, bw, mu, nu,
+                      cov_flag, kernel_type, rbc, nonneg, normalize)
+  rownames(lpcdest$est) <- seq_len(ng)
   Result <- list(
     Estimate = lpcdest$est,
     CovMat = lpcdest$CovMat,
-    eff_n = lpcdest$eff_n,
+    eff_n = lpcdest$eff_n, singular_flag = lpcdest$singular_flag,
     opt = list(
       p = p, q = q, p_RBC = p_RBC, q_RBC = q_RBC,
       mu = mu, nu = nu, kernel = kernel_type, n = length(y_data), ng = ng,
@@ -353,10 +177,10 @@ lpcde <- function(x_data, y_data, y_grid = NULL, x = NULL, bw = NULL, p = NULL, 
   )
 
   if (any(lpcdest$eff_n <= 5)) {
-    warning("Some evaluation points do not have enough data to produce reliable results.")
+    warning("Some joint windows contain five or fewer observations.")
   }
   if (lpcdest$singular_flag == TRUE) {
-    warning("Singular matrices encountered. May affect estimates.")
+    warning("Unidentified estimates or jackknife standard errors are missing.")
   }
 
   class(Result) <- c("lpcde")

@@ -44,7 +44,7 @@ print.lpcde <- function(x, ...) {
   cat(paste("Order of derivative estimated for Y     (mu=)    ", x$opt$mu, "\n", sep = ""))
   cat(paste("Order of derivative estimated for X     (nu=)    ", x$opt$nu, "\n", sep = ""))
   cat(paste("Kernel function                                  ", x$opt$kernel, "\n", sep = ""))
-  cat(paste("Bandwidth method                                 ", x$opt$bwselect, "\n", sep = ""))
+  cat(paste("Bandwidth method                                 ", x$opt$bw_type, "\n", sep = ""))
   cat("\n")
 
   cat("Use summary(...) to show estimates.\n")
@@ -112,34 +112,10 @@ summary.lpcde <- function(object, ...) {
   if (is.null(args[["CIsimul"]])) {
     CIsimul <- 2000
   } else {
-    sep <- args[["CIsimul"]]
+    CIsimul <- args[["CIsimul"]]
   }
 
-  if (is.null(args[["grid"]]) & is.null(args[["gridIndex"]])) {
-    gridIndex <- 1:nrow(x$Estimate)
-  } else if (is.null(args[["grid"]]) & !is.null(args[["gridIndex"]])) {
-    gridIndex <- args[["gridIndex"]]
-    if (is.null(gridIndex)) {
-      gridIndex <- 1:nrow(x$Estimate)
-    } else if (!all(gridIndex %in% 1:nrow(x$Estimate))) {
-      stop(paste("Option gridIndex incorrectly specified. Should be integers between 1 and ", nrow(x$Estimate), ".\n", sep = ""))
-    }
-  } else {
-    grid <- args[["grid"]]
-    if (is.null(grid)) {
-      gridIndex <- 1:nrow(x$Estimate)
-    } else if (!is.numeric(grid)) {
-      stop("Option grid incorrectly specified.\n")
-    } else {
-      gridIndex <- rep(NA, length(grid))
-      if (min(grid) < min(x$Estimate[, "grid"]) | max(grid) > max(x$Estimate[, "grid"])) {
-        warning("The reporting range exceeds the original estimation range. Option summary(..., grid=) should be within the estimation range specified by lpcde(..., grid=).\n")
-      }
-      for (j in 1:length(grid)) {
-        gridIndex[j] <- which.min(abs(x$Estimate[, "grid"] - grid[j]))
-      }
-    }
-  }
+  gridIndex <- .reported_grid(x$Estimate[, "y_grid"], args)
 
   cat("Call: lpcde\n\n")
 
@@ -155,44 +131,11 @@ summary.lpcde <- function(object, ...) {
   }
   cat(paste("Order of derivative estimated for covariates (nu=)    ", x$opt$nu, "\n", sep = ""))
   cat(paste("Kernel function                                       ", x$opt$kernel, "\n", sep = ""))
-  cat(paste("Bandwidth method                                      ", x$opt$bwselect, "\n", sep = ""))
+  cat(paste("Bandwidth method                                      ", x$opt$bw_type, "\n", sep = ""))
   cat("\n")
 
   # compute CI
-  if (CIuniform) {
-    if (length(CIsimul) == 0) {
-      CIsimul <- 2000
-    }
-    if (!is.numeric(CIsimul) | is.na(CIsimul)) {
-      warning("Option CIsimul incorrectly specified. Will only plot pointwise confidence intervals.\n")
-      CIuniform <- FALSE
-      z_val <- stats::qnorm(1 - alpha / 2)
-    } else if (ceiling(CIsimul) < 2) {
-      warning("Option CIsimul incorrectly specified. Will only plot pointwise confidence intervals.\n")
-      CIuniform <- FALSE
-      z_val <- stats::qnorm(1 - alpha / 2)
-    } else {
-      CIsimul <- ceiling(CIsimul)
-      corrMat <- sweep(sweep(x$CovMat$CovMat_RBC, MARGIN = 1, FUN = "*", STATS = 1 / x$Estimate[, "se_RBC"]), MARGIN = 2, FUN = "*", STATS = 1 / x$Estimate[, "se_RBC"])
-      normalSimu <- try(
-        MASS::mvrnorm(n = CIsimul, mu = rep(0, nrow(corrMat)), Sigma = Matrix::nearPD(corrMat)$mat),
-        silent = TRUE
-      )
-      if (is.character(normalSimu)) {
-        print(normalSimu)
-        warning("Variance-Covariance is not positive semidefinite. Will only plot pointwise confidence intervals.\n")
-        CIuniform <- FALSE
-        z_val <- stats::qnorm(1 - alpha / 2)
-      } else {
-        z_val <- stats::quantile(apply(normalSimu, MARGIN = 1, FUN = function(x) {
-          max(abs(x))
-        }), 1 - alpha)
-      }
-    }
-  } else {
-    z_val <- stats::qnorm(1 - alpha / 2)
-  }
-
+  z_val <- .critical(x, gridIndex, 1 - alpha, CIuniform, CIsimul, TRUE)
   CI_l <- x$Estimate[, "est_RBC"] - x$Estimate[, "se_RBC"] * z_val
   CI_r <- x$Estimate[, "est_RBC"] + x$Estimate[, "se_RBC"] * z_val
 
@@ -296,7 +239,7 @@ summary.lpcde <- function(object, ...) {
 #'
 #' @export
 coef.lpcde <- function(object, ...) {
-  object$Estimate[, c(1, 3)]
+  object$Estimate[, c(1, 3), drop = FALSE]
 }
 #######################################################################################
 #' Vcov method for local polynomial density conditional estimation
@@ -304,7 +247,7 @@ coef.lpcde <- function(object, ...) {
 #' @title Variance-Covariance
 #' @description The vcov method for local polynomial conditional density objects.
 #'
-#' @param object Class "lpdensity" object, obtained by calling \code{\link{lpcde}}.
+#' @param object Class "lpcde" object, obtained by calling \code{\link{lpcde}}.
 #' @param ... Additional options.
 #'
 #' @return
@@ -340,7 +283,7 @@ coef.lpcde <- function(object, ...) {
 vcov.lpcde <- function(object, ...) {
   if (class(object)[1] == "lpbwcde") stop("The vcov method does not support \"lpbwcde\" objects.\n")
 
-  return(list(stdErr = object$Estimate[, c("y_grid", "se", "se_RBC")], CovMat = object$CovMat$CovMat, CovMat_RBC = object$CovMat$CovMat_RBC))
+  return(list(stdErr = object$Estimate[, c("y_grid", "se", "se_RBC"), drop = FALSE], CovMat = object$CovMat$CovMat, CovMat_RBC = object$CovMat$CovMat_RBC))
 }
 
 #######################################################################################
@@ -348,7 +291,7 @@ vcov.lpcde <- function(object, ...) {
 #'
 #' @description The confint method for local polynomial conditional density objects.
 #'
-#' @param object Class "lpdensity" object, obtained by calling \code{\link{lpcde}}.
+#' @param object Class "lpcde" object, obtained by calling \code{\link{lpcde}}.
 #' @param parm Integer, indicating which parameters are to be given confidence intervals.
 #' @param level Numeric scalar between 0 and 1, the confidence level for computing
 #' confidence intervals/bands. Equivalent to (1-significance level).
@@ -356,18 +299,13 @@ vcov.lpcde <- function(object, ...) {
 #'   uniform confidence bands (\code{TRUE}).
 #' @param CIsimul Positive integer, specifies the number of simulations used to construct critical values (default is \code{2000}). This
 #'   option is ignored if \code{CIuniform=FALSE}.
-#' @param ... Additional options, including (i) \code{grid} specifies a subset of grid points
-#'   to display the bandwidth; (ii) \code{gridIndex} specifies the indices of grid points
-#'   to display the bandwidth (this is the same as \code{parm});(iii)
-#'   \code{CIuniform} specifies whether displaying pointwise confidence intervals
-#'   (\code{FALSE}, default) or
-#'   the uniform confidence band (\code{TRUE}); (iv) \code{CIsimul} specifies the number of
-#'   simulations used to construct critical values (default is 2000).
-#'
+#' @param ... Use \code{grid} or \code{y_grid} for nearest grid values, or
+#'   \code{gridIndex} for row indices. Uniform inference needs full covariance.
 #' @return
 #' \item{Estimate}{A matrix containing grid points, estimates and confidence interval end points using p- and q-th order local polynomials
 #' as well as bias-corrected estimates and corresponding confidence intervals.}
-#' \item{crit_val}{The critical value used in computing the confidence interval end points.}
+#' \item{crit_val}{Critical value for bias-corrected intervals.}
+#' \item{crit_val_conventional}{Critical value for conventional intervals.}
 #'
 #' @author
 #' Matias D. Cattaneo (maintainer). \email{matias.d.cattaneo@gmail.com}.
@@ -396,102 +334,53 @@ vcov.lpcde <- function(object, ...) {
 #'
 #' @export
 confint.lpcde <- function(object, parm = NULL, level = 0.95, CIuniform = FALSE, CIsimul = 2000, ...) {
-  x <- object
-  if (class(x)[1] == "lpbwcde") {
-    stop("The confint method does not support \"lpbwcde\" objects.\n")
-  }
   args <- list(...)
-  alpha <- 1 - level
+  if (!is.null(parm)) args[["gridIndex"]] <- parm
+  gridIndex <- .reported_grid(object$Estimate[, "y_grid"], args)
+  x <- object$Estimate[gridIndex, , drop = FALSE]
+  z <- .critical(object, gridIndex, level, CIuniform, CIsimul, TRUE)
+  z0 <- if (identical(object$CovMat$CovMat, object$CovMat$CovMat_RBC)) z else
+    .critical(object, gridIndex, level, CIuniform, CIsimul, FALSE)
+  Estimate <- cbind(y_grid = x[, "y_grid"], Est = x[, "est"], Est_RBC = x[, "est_RBC"],
+                    CI_l = x[, "est"] - z0 * x[, "se"], CI_r = x[, "est"] + z0 * x[, "se"],
+                    CI_l_RBC = x[, "est_RBC"] - z * x[, "se_RBC"],
+                    CI_r_RBC = x[, "est_RBC"] + z * x[, "se_RBC"])
+  list(Estimate = Estimate, crit_val = z, crit_val_conventional = z0)
+}
 
-  if (!is.null(parm)) {
-    args[["grid"]] <- parm
+.reported_grid <- function(grid, args) {
+  points <- args[["grid"]]
+  if (is.null(points)) points <- args[["y_grid"]]
+  idx <- args[["gridIndex"]]
+  if (!is.null(points)) {
+    if (!is.null(idx) || !length(points) || !is.numeric(points) || any(!is.finite(points)))
+      stop("Specify finite grid points or gridIndex.")
+    if (min(points) < min(grid) || max(points) > max(grid))
+      warning("The reporting range exceeds the estimation range.")
+    return(vapply(points, function(y) which.min(abs(grid - y)), integer(1)))
   }
-  if (is.null(args[["CIuniform"]])) {
-    CIuniform <- FALSE
-  } else {
-    CIuniform <- args[["CIuniform"]]
-  }
-  if (is.null(args[["CIsimul"]])) {
-    CIsimul <- 2000
-  } else {
-    sep <- args[["CIsimul"]]
-  }
+  if (is.null(idx)) return(seq_along(grid))
+  if (!is.numeric(idx) || !length(idx) || !all(idx %in% seq_along(grid))) stop("Invalid gridIndex.")
+  idx
+}
 
-  if (is.null(args[["grid"]]) & is.null(args[["gridIndex"]])) {
-    gridIndex <- 1:nrow(x$Estimate)
-  } else if (is.null(args[["grid"]]) & !is.null(args[["gridIndex"]])) {
-    gridIndex <- args[["gridIndex"]]
-    if (is.null(gridIndex)) {
-      gridIndex <- 1:nrow(x$Estimate)
-    } else if (!all(gridIndex %in% 1:nrow(x$Estimate))) {
-      stop("Option gridIndex incorrectly specified.\n")
-    }
-  } else {
-    grid <- args[["grid"]]
-    if (is.null(grid)) {
-      gridIndex <- 1:nrow(x$Estimate)
-    } else if (!is.numeric(grid)) {
-      stop("Option grid incorrectly specified.\n")
-    } else {
-      gridIndex <- rep(NA, length(grid))
-      for (j in 1:length(grid)) {
-        gridIndex[j] <- which.min(abs(x$Estimate[, "y_grid"] - grid[j]))
-      }
-    }
-  }
-
-  Estimate <- matrix(NA, nrow = length(gridIndex), ncol = 7)
-  Estimate[, 1] <- x$Estimate[gridIndex, "y_grid"]
-  Estimate[, 2] <- x$Estimate[gridIndex, "est"]
-  Estimate[, 3] <- x$Estimate[gridIndex, "est_RBC"]
-
-  # critical valus calculations
-  if (CIuniform) {
-    if (length(CIsimul) == 0) {
-      CIsimul <- 2000
-    }
-    if (!is.numeric(CIsimul) | is.na(CIsimul)) {
-      warning("Option CIsimul incorrectly specified. Will only plot pointwise confidence intervals.\n")
-      CIuniform <- FALSE
-      z_val <- stats::qnorm(1 - alpha / 2)
-    } else if (ceiling(CIsimul) < 2) {
-      warning("Option CIsimul incorrectly specified. Will only plot pointwise confidence intervals.\n")
-      CIuniform <- FALSE
-      z_val <- stats::qnorm(1 - alpha / 2)
-    } else {
-      CIsimul <- ceiling(CIsimul)
-      corrMat <- sweep(sweep(x$CovMat$CovMat_RBC, MARGIN = 1, FUN = "*", STATS = 1 / x$Estimate[, "se_RBC"]), MARGIN = 2, FUN = "*", STATS = 1 / x$Estimate[, "se_RBC"])
-      normalSimu <- try(
-        MASS::mvrnorm(n = CIsimul, mu = rep(0, nrow(corrMat)), Sigma = Matrix::nearPD(corrMat)$mat),
-        silent = TRUE
-      )
-      if (is.character(normalSimu)) {
-        print(normalSimu)
-        warning("Variance-Covariance is not positive semidefinite. Will only plot pointwise confidence intervals.\n")
-        CIuniform <- FALSE
-        z_val <- stats::qnorm(1 - alpha / 2)
-      } else {
-        z_val <- stats::quantile(apply(normalSimu, MARGIN = 1, FUN = function(x) {
-          max(abs(x))
-        }), 1 - alpha)
-      }
-    }
-  } else {
-    z_val <- stats::qnorm(1 - alpha / 2)
-  }
-
-
-  Estimate[, 4] <- x$Estimate[gridIndex, "est"] - z_val * x$Estimate[gridIndex, "se"]
-  Estimate[, 5] <- x$Estimate[gridIndex, "est"] + z_val * x$Estimate[gridIndex, "se"]
-
-  Estimate[, 6] <- x$Estimate[gridIndex, "est_RBC"] - z_val * x$Estimate[gridIndex, "se_RBC"]
-  Estimate[, 7] <- x$Estimate[gridIndex, "est_RBC"] + z_val * x$Estimate[gridIndex, "se_RBC"]
-
-  colnames(Estimate) <- c("y_grid", "Est", "Est_RBC", "CI_l", "CI_r", "CI_l_RBC", "CI_r_RBC")
-
-  returnlist <- list("Estimate" = Estimate, "crit_val" = z_val)
-
-  return(returnlist)
+.critical <- function(object, idx, level, uniform, reps, rbc) {
+  if (!is.numeric(level) || length(level) != 1 || !is.finite(level) || level <= 0 || level >= 1)
+    stop("level must be strictly between zero and one.")
+  z <- stats::qnorm((1 + level) / 2)
+  if (!.flag(uniform)) return(z)
+  if (object$opt$cov_flag != "full") stop("Uniform inference requires full covariance.")
+  if (.check_order(reps, Inf) < 1) stop("CIsimul must be a positive integer.")
+  se <- object$Estimate[, if (rbc) "se_RBC" else "se"]
+  use <- unique(idx[is.finite(se[idx]) & se[idx] > 0])
+  n <- length(use)
+  if (n < 2) return(z)
+  cov <- object$CovMat[[if (rbc) "CovMat_RBC" else "CovMat"]]
+  corr <- cov[use, use] / outer(se[use], se[use])
+  eig <- eigen(corr, symmetric = TRUE)
+  draws <- matrix(stats::rnorm(n * reps), n, reps)
+  sim <- eig$vectors %*% (sqrt(pmax(eig$values, 0)) * draws)
+  max(z, stats::quantile(apply(abs(sim), 2, max), level, names = FALSE))
 }
 
 #######################################################################################
@@ -532,10 +421,8 @@ confint.lpcde <- function(object, parm = NULL, level = 0.95, CIuniform = FALSE, 
 #'   For other options, see the instructions for \code{ggplot2} . If
 #'   more than one is provided, they will be applied to each data series
 #'   accordingly.
-#' @param y_grid Numeric vector, specifies a subset of grid points
-#'   to plot point estimates. This option is effective only if \code{type} is \code{"points"} or
-#'   \code{"both"}; or if \code{CItype} is \code{"ebar"} or
-#'   \code{"all"}.
+#' @param y_grid Optional numeric vector of grid values to plot. Uniform bands
+#' are computed over the displayed estimable points.
 #' @param CItype String, one of \code{"region"} (shaded region, default), \code{"line"} (dashed lines),
 #'   \code{"ebar"} (error bars), \code{"all"} (all of the previous) or \code{"none"} (no confidence region),
 #'   how the confidence region should be plotted. If more than one is provided, they will be applied to each data series
@@ -772,41 +659,7 @@ plot.lpcde <- function(..., alpha = NULL, type = NULL, lty = NULL, lwd = NULL, l
     # dataset to plot
     data_x <- data.frame(x[[i]]$Estimate[, c("y_grid", "est", "est_RBC", "se", "se_RBC"), drop = FALSE])
 
-    # critical values calculations
-    if (CIuniform) {
-      if (length(CIsimul) == 0) {
-        CIsimul <- 2000
-      }
-      if (!is.numeric(CIsimul) | is.na(CIsimul)) {
-        warning("Option CIsimul incorrectly specified. Will only plot pointwise confidence intervals.\n")
-        CIuniform <- FALSE
-        z_val <- stats::qnorm(1 - alpha / 2)
-      } else if (ceiling(CIsimul) < 2) {
-        warning("Option CIsimul incorrectly specified. Will only plot pointwise confidence intervals.\n")
-        CIuniform <- FALSE
-        z_val <- stats::qnorm(1 - alpha / 2)
-      } else {
-        CIsimul <- ceiling(CIsimul)
-        corrMat <- sweep(sweep(x[[i]]$CovMat$CovMat_RBC, MARGIN = 1, FUN = "*", STATS = 1 / x[[i]]$Estimate[, "se_RBC"], check.margin = FALSE), MARGIN = 2, FUN = "*", STATS = 1 / x[[i]]$Estimate[, "se_RBC"], check.margin = FALSE)
-        normalSimu <- try(
-          MASS::mvrnorm(n = CIsimul, mu = rep(0, nrow(corrMat)), Sigma = Matrix::nearPD(corrMat)$mat),
-          silent = TRUE
-        )
-        if (is.character(normalSimu)) {
-          print(normalSimu)
-          warning("Variance-Covariance is not positive semidefinite. Will only plot pointwise confidence intervals.\n")
-          CIuniform <- FALSE
-          z_val <- stats::qnorm(1 - alpha / 2)
-        } else {
-          z_val <- stats::quantile(apply(normalSimu, MARGIN = 1, FUN = function(x) {
-            max(abs(x))
-          }), 1 - alpha)
-        }
-        z_val <- stats::confint(x[[i]], CIuniform = TRUE)$crit_val
-      }
-    } else {
-      z_val <- stats::qnorm(1 - alpha / 2)
-    }
+    z_val <- .critical(x[[i]], plotIndex, 1 - alpha[i], CIuniform, CIsimul, rbc)
 
     # computing and saving lower and upper confidence interval values
     if (rbc) {
@@ -818,17 +671,11 @@ plot.lpcde <- function(..., alpha = NULL, type = NULL, lty = NULL, lwd = NULL, l
       data_x$CI_l <- data_x$est - z_val * data_x$se
       data_x$CI_r <- data_x$est + z_val * data_x$se
     }
-    # valid estimates
-    n_suff <- 30
-    suff_idx <- x[[i]]$eff_n < n_suff
-    data_x$CI_l[suff_idx] <- 0
-    data_x$CI_r[suff_idx] <- 0
-
-    # adding legend information to dataset
-    if (legend_default) {
-      data_x$Sname <- paste("Series", i, sep = " ")
-      legendGroups <- c(legendGroups, data_x$Sname)
-    }
+    if (!length(plotIndex)) next
+    data_x <- data_x[plotIndex, , drop = FALSE]
+    plotIndex <- seq_len(nrow(data_x))
+    if (legend_default) legendGroups[i] <- paste("Series", i)
+    data_x$Sname <- legendGroups[i]
 
     ########################################
     # add CI regions to the plot
@@ -879,7 +726,7 @@ plot.lpcde <- function(..., alpha = NULL, type = NULL, lty = NULL, lwd = NULL, l
         ggplot2::aes(
           x = y_grid, y = est, colour = Sname,
           shape = Sname
-        ), linewidth = pwd[i]
+        ), size = pwd[i]
       )
     }
 
@@ -945,7 +792,7 @@ plot.lpcde <- function(..., alpha = NULL, type = NULL, lty = NULL, lwd = NULL, l
   # check plotting range vs estimation range
   if (!is.null(y_grid)) {
     if (min(y_grid) < estRangeL | max(y_grid) > estRangeR) {
-      warning("The plotting range exceeds the original estimation range. Option plot(..., grid=) should be within the estimation range specified by lpdensity(..., grid=).\n")
+      warning("The plotting range exceeds the original estimation range. Option plot(..., grid=) should be within the estimation range specified by lpcde(..., y_grid=).\n")
     }
   }
 

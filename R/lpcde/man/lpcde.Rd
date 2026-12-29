@@ -29,20 +29,19 @@ lpcde(
 \arguments{
 \item{x_data}{Numeric matrix/data frame, the raw data of covariates.}
 
-\item{y_data}{Numeric matrix/data frame, the raw data of independent.}
+\item{y_data}{Numeric outcome vector or one-column matrix. Incomplete rows are omitted jointly.}
 
-\item{y_grid}{Numeric, specifies the grid of evaluation points in the y-direction. When set to default, grid
-points will be chosen as 0.05-0.95 percentiles of the data, with a step size of 0.05 in
-y-direction.}
+\item{y_grid}{Numeric grid in original outcome units. The default is 19 evenly spaced
+points from the tenth to the ninetieth sample percentile.}
 
 \item{x}{Numeric, specifies the grid of evaluation points in the x-direction. When set to default,
 the evaluation point will be chosen as the median of the x data. To generate
 estimates for multiple conditioning values, please loop over the x values and
 evaluate the lpcde function at each point.}
 
-\item{bw}{Numeric, specifies the bandwidth used for estimation. Can be (1) a positive
-scalar (common bandwidth for all grid points); or (2) a positive numeric vector/matrix
-specifying bandwidths for each grid point (should be the same dimension as \code{grid}).}
+\item{bw}{One positive bandwidth or one per grid point. Both supplied and
+selected values multiply each variable's own sample standard deviation.
+If omitted, use \code{\link{lpbwcde}}.}
 
 \item{p}{Nonnegative integer, specifies the order of the local polynomial for \code{Y} used to
 construct point estimates. (Default is \code{2}.)}
@@ -58,29 +57,32 @@ construct bias-corrected point estimates. (Default is \code{q+1}.)}
 
 \item{mu}{Nonnegative integer, specifies the derivative with respect to \code{Y} of the
 distribution function to be estimated. \code{0} for the distribution function,
-\code{1} (default) for the density funtion, etc.}
+\code{1} (default) for the density function, etc.}
 
-\item{nu}{Nonnegative integer, specifies the derivative with respect to \code{X} of the
-distribution function to be estimated. Default value is \code{0}.}
+\item{nu}{Nonnegative total derivative order in the covariates (default 0).
+For multiple covariates the result sums each partial derivative of this total
+order once, expressed in the original coordinates.}
 
-\item{rbc}{Boolean. TRUE (default) for rbc calcuations, required for valid uniform inference.}
+\item{rbc}{Boolean. TRUE (default) for bias correction, required for valid uniform inference.}
 
 \item{ng}{Int, number of grid points to be used. generates evenly space points over the support of the data.}
 
 \item{cov_flag}{String, specifies covariance computation. Must be one of "full" (default), "diag" or "off".}
 
-\item{normalize}{Boolean, False (default) returns original estimator, True normalizes estimates to integrate to 1.}
+\item{normalize}{If TRUE, divide each density fit and its deletion replicates by
+their respective trapezoidal integrals on the sorted grid. Supply at least two
+distinct points without duplicates. Missing or nonpositive mass gives missing results.}
 
-\item{nonneg}{Boolean, False (default) returns original estimator, True returns maximum of estimate and 0.}
+\item{nonneg}{If TRUE, truncate each density fit and its deletion replicates at zero
+before any normalization. Both options require \code{mu=1} and \code{nu=0}.}
 
 \item{grid_spacing}{String, If equal to "quantile" will generate quantile-spaced grid evaluation points, otherwise will generate equally spaced points.}
 
 \item{kernel_type}{String, specifies the kernel function, should be one of
 \code{"triangular"}, \code{"uniform"}, and \code{"epanechnikov"}(default).}
 
-\item{bw_type}{String, specifies the method for data-driven bandwidth selection. This option will be
-ignored if \code{bw} is provided. Implementable with \code{"mse-dpi"} (default, mean squared error-optimal
-bandwidth selected for each grid point)}
+\item{bw_type}{Gaussian-reference rule of thumb. Use \code{"imse-rot"} (default)
+for one common bandwidth or \code{"mse-rot"} for a bandwidth at each point.}
 }
 \value{
 \item{Estimate}{ A matrix containing (1) \code{grid} (grid points),\cr
@@ -89,7 +91,10 @@ bandwidth selected for each grid point)}
 (4) \code{est_RBC} (point estimates with p_RBC-th and q_RBC-th order local polynomial),\cr
 (5) \code{se} (standard error corresponding to \code{est}. Set to NA if cov_flag="off").
 (6) \code{se_RBC} (standard error corresponding to \code{est_RBC}). Set to NA if cov_flag="off"}
-\item{CovMat}{The variance-covariance matrix corresponding to \code{est}. Will be 0 if cov_flag="off" or a diagonal matrix if cov_flag="diag".}
+\item{CovMat}{Conventional and bias-corrected jackknife covariance matrices.
+Uncomputed entries are missing.}
+\item{eff_n}{Counts in the joint window including its endpoints.}
+\item{singular_flag}{Whether any estimate or requested standard error is unavailable.}
 \item{opt}{A list containing options passed to the function.}
 }
 \description{
@@ -100,18 +105,25 @@ Robust bias-corrected inference methods, both pointwise (confidence intervals) a
 uniform (confidence bands), are also implemented.
 }
 \details{
-Bias correction is only used for the construction of confidence intervals/bands, but not for point estimation.
+The first regression uses inclusive outcome indicators. The second uses
+all rows in the outcome window, including those outside the covariate window.
+The delete-one jackknife holds scales, evaluation points and bandwidths fixed.
+Missing estimates or standard errors signal unidentified fits. Joint counts at
+most five trigger a warning. Uniform bands require full covariance and use
+the estimable part of the requested grid. A positive standard error is needed
+for studentization. Constrained fits near zero can have nonregular inference.
+
 The point estimates, denoted by \code{est}, are constructed using local polynomial estimates of order \code{p} and \code{q},
 while the centering of the confidence intervals/bands, denoted by \code{est_RBC},
 are constructed using local polynomial estimates of order
 \code{p_RBC} and \code{q_RBC}. The confidence intervals/bands take the form:
 \code{[est_RBC - cv * SE(est_RBC) , est_RBC + cv * SE(est_RBC)]}, where \code{cv} denotes
-the appropriate critical value and \code{SE(est_RBC)} denotes an standard error estimate for
+the appropriate critical value and \code{SE(est_RBC)} denotes a standard error estimate for
 the centering of the confidence interval/band. As a result, the confidence intervals/bands
 may not be centered at the point estimates because they have been bias-corrected.
 Setting \code{p_RBC} equal to \code{p} and \code{q_RBC} to \code{q}, results on centered
 at the point estimate confidence intervals/bands, but requires undersmoothing for
-valid inference (i.e., (I)MSE-optimal bandwdith for the density point estimator cannot
+valid inference (i.e., (I)MSE-optimal bandwidth for the density point estimator cannot
 be used). Hence the bandwidth would need to be specified manually when \code{q=p},
 and the point estimates will not be (I)MSE optimal. See Cattaneo, Jansson and Ma
 (2020a, 2020b) for details, and also Calonico, Cattaneo, and Farrell (2018, 2020)

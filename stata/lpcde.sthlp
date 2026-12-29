@@ -1,5 +1,5 @@
 {smcl}
-{* *!version 1.0.0 2026-05-21}{...}
+{* *!version 1.1.0 2026-12-29}{...}
 
 {title:Title}
 
@@ -23,6 +23,8 @@
 {cmd:kernel(}{it:KernelFn}{cmd:)}
 {cmd:bwselect(}{it:BwMethod}{cmd:)}
 {cmd:covflag(}{it:CovMethod}{cmd:)}
+{cmd:ciuniform}
+{cmd:cisimul(}{it:#}{cmd:)}
 {cmd:ng(}{it:#}{cmd:)}
 {cmd:gridspacing(}{it:Spacing}{cmd:)}
 {cmd:nonneg}
@@ -50,17 +52,17 @@ Numerical calculations are implemented in standalone Mata code and are intended 
 
 {dlgtab:Estimation}
 
-{p 4 8}{opt grid(var)} specifies the y-grid on which the conditional density is estimated. When omitted, the R package default grid is used.{p_end}
+{p 4 8}{opt grid(var)} specifies the y-grid on which the conditional density is estimated. When omitted, the default is 19 equally spaced points between the tenth and ninetieth outcome percentiles.{p_end}
 
 {p 4 8}{opt xeval(numlist)} specifies the conditioning value. The list must contain one number for each conditioning covariate. When omitted, componentwise medians are used.{p_end}
 
-{p 4 8}{opt bw(var|#)} specifies a bandwidth variable or a positive scalar bandwidth. When omitted, {help lpbwcde:lpbwcde} is called internally with {cmd:bwselect()}.{p_end}
+{p 4 8}{opt bw(var|#)} specifies a bandwidth variable or a positive scalar bandwidth. Each bandwidth multiplies the sample standard deviation of each variable. Bandwidth variables must align with the grid. When omitted, {help lpbwcde:lpbwcde} is called internally with {cmd:bwselect()}.{p_end}
 
 {p 4 8}{opt p(#)} and {opt q(#)} specify local polynomial orders in the y- and x-directions. Defaults are {cmd:p(2)} and {cmd:q(1)}.{p_end}
 
 {p 4 8}{opt prbc(#)} and {opt qrbc(#)} specify robust bias-correction polynomial orders. Defaults are {cmd:p()+1} and {cmd:q()+1}.{p_end}
 
-{p 4 8}{opt mu(#)} and {opt nu(#)} specify derivative orders with respect to y and x. Defaults are {cmd:mu(1)} and {cmd:nu(0)} subject to the polynomial orders.{p_end}
+{p 4 8}{opt mu(#)} and {opt nu(#)} specify derivative orders with respect to y and x. Defaults are {cmd:mu(1)} and {cmd:nu(0)} subject to the polynomial orders. For several covariates, derivatives of total order {cmd:nu()} are summed once per multi-index in original units.{p_end}
 
 {p 4 8}{opt norbc} suppresses robust bias correction and centers confidence intervals at the conventional estimate.{p_end}
 
@@ -68,7 +70,11 @@ Numerical calculations are implemented in standalone Mata code and are intended 
 
 {p 4 8}{opt covflag(CovMethod)} specifies covariance computation: {cmd:full}, {cmd:diag}, or {cmd:off}. Default is {cmd:full}.{p_end}
 
-{p 4 8}{opt nonneg} truncates conventional point estimates below at zero. {opt normalize} normalizes conventional estimates to integrate to one over the y-grid.{p_end}
+{p 4 8}{opt ciuniform} requests simultaneous intervals over the estimable reported grid and requires full covariance. {opt cisimul(#)} controls the simulation count (default 2000). Use {cmd:set seed} for reproducibility.{p_end}
+
+{p 4 8}{opt nonneg} clips negative densities to zero. {opt normalize} divides each fit by its trapezoidal integral over the sorted grid. Provide at least two distinct points without repeats. Missing or nonpositive mass gives missing results. Both options apply to both polynomial orders and each jackknife replicate, and require {cmd:mu(1) nu(0)}.{p_end}
+
+{p 4 8}The first regression includes tied outcomes. The second uses the entire outcome window. The delete-one jackknife holds bandwidths and scales fixed. Unidentified estimates and standard errors are missing. The joint count includes window endpoints. Counts at most five trigger a warning.{p_end}
 
 {dlgtab:Bandwidth Selection}
 
@@ -80,7 +86,7 @@ Numerical calculations are implemented in standalone Mata code and are intended 
 
 {p 4 8}{opt genvars(prefix)} stores double-precision results in variables named {it:prefix}{cmd:_grid}, {it:prefix}{cmd:_bw}, {it:prefix}{cmd:_nh}, {it:prefix}{cmd:_est}, {it:prefix}{cmd:_est_rbc}, {it:prefix}{cmd:_se}, {it:prefix}{cmd:_se_rbc}, {it:prefix}{cmd:_ci_l}, and {it:prefix}{cmd:_ci_r}.{p_end}
 
-{p 4 8}{opt rgrid(var)} displays rows nearest to the supplied y-grid. {opt rindex(var)} displays rows nearest to supplied row indices.{p_end}
+{p 4 8}{opt rgrid(var)} displays rows nearest to the supplied y-grid. {opt rindex(var)} selects the supplied integer row indices.{p_end}
 
 {p 4 8}{opt level(#)} controls pointwise confidence interval level. Default is {cmd:level(95)}.{p_end}
 

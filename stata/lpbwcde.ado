@@ -2,7 +2,7 @@
 * LPCDE STATA PACKAGE -- lpbwcde
 * Authors: Matias D. Cattaneo, Rajita Chandak, Michael Jansson, Xinwei Ma
 ********************************************************************************
-*!version 1.0.0 2026-05-21
+*!version 1.1.0 2026-12-29
 
 capture program drop lpbwcde
 
@@ -27,6 +27,15 @@ program define lpbwcde, eclass
 		]
 
 	marksample touse
+    tempname xmat resmat covmat rbcmat
+    if ((`ng' != -1 & `ng' < 1) | !inlist("`gridspacing'", "", "even", "es", "quantile")) {
+        di as err "invalid ng() or gridspacing()"
+        exit 198
+    }
+    if ("`rgrid'" != "" & "`rindex'" != "") {
+        di as err "choose either rgrid() or rindex()"
+        exit 198
+    }
 	gettoken yvar xvars : varlist
 	local dx : word count `xvars'
 
@@ -92,7 +101,8 @@ program define lpbwcde, eclass
 			di as err "xeval(): must contain one number for each conditioning variable"
 			exit 198
 		}
-		matrix Xeval = (`xeval')
+		local xlist : subinstr local xeval " " ",", all
+        matrix `xmat' = (`xlist')
 		local has_xeval = 1
 	}
 	if (`separator' <= 1) local separator = 1
@@ -120,17 +130,21 @@ program define lpbwcde, eclass
 
 	mata: lpcde_stata_bw_run("`varlist'", "`temp_touse'", "`grid'", "`rgrid'", "`rindex'", `has_xeval', `ng', "`gridspacing'", `p', `q', `mu', `nu', "`kernel'", "`bwselect'", `regularizeflag')
 
-	matrix colnames Result = y_grid bw nh index
-	local ng_result = rowsof(Result)
+	matrix colnames `resmat' = y_grid bw nh index
+	local ng_result = rowsof(`resmat')
+    if (`ng_result' > _N & ("`genvars'" != "")) {
+        di as err "more output rows than observations"
+        exit 198
+    }
 
 	if ("`genvars'" != "") {
 		foreach suffix in grid bw nh {
 			qui gen double `genvars'_`suffix' = .
 		}
 		forvalues i = 1/`ng_result' {
-			qui replace `genvars'_grid = Result[`i', 1] in `i'
-			qui replace `genvars'_bw = Result[`i', 2] in `i'
-			qui replace `genvars'_nh = Result[`i', 3] in `i'
+			qui replace `genvars'_grid = `resmat'[`i', 1] in `i'
+			qui replace `genvars'_bw = `resmat'[`i', 2] in `i'
+			qui replace `genvars'_nh = `resmat'[`i', 3] in `i'
 		}
 		label variable `genvars'_grid "lpbwcde: y grid point"
 		label variable `genvars'_bw "lpbwcde: bandwidth"
@@ -154,7 +168,7 @@ program define lpbwcde, eclass
 	disp in smcl in gr "{ralign 4:Index}" _col(7) "{ralign 9:y_grid}" _col(17) "{ralign 9:B.W.}" _col(27) "{ralign 8:Eff.n}"
 	disp in smcl in gr "{hline 42}"
 	forvalues i = 1/`ng_result' {
-		disp in smcl in gr %4.0f Result[`i', 4] _col(7) in ye %9.4f Result[`i', 1] _col(17) %9.4f Result[`i', 2] _col(27) %8.0f Result[`i', 3]
+		disp in smcl in gr %4.0f `resmat'[`i', 4] _col(7) in ye %9.4f `resmat'[`i', 1] _col(17) %9.4f `resmat'[`i', 2] _col(27) %8.0f `resmat'[`i', 3]
 		if (`i' != `ng_result' & `separator' > 1 & mod(`i', `separator') == 0) {
 			disp in smcl in gr "{hline 42}"
 		}
@@ -172,5 +186,5 @@ program define lpbwcde, eclass
 	ereturn local xvars = "`xvars'"
 	ereturn local kernel = "`kernel'"
 	ereturn local bwselect = "`bwselect'"
-	ereturn matrix result = Result
+	ereturn matrix result = `resmat'
 end

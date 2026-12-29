@@ -63,3 +63,9 @@ std::vector<std::vector<int>> print_all_sumC(int target) {
   return output;
 }
 
+
+// All .Call wrappers use registered NativeSymbolInfo objects.
+// [[Rcpp::init]]
+void lpcde_register(DllInfo *dll) {
+    R_forceSymbols(dll, TRUE);
+}

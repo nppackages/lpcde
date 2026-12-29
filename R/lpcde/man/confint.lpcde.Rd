@@ -14,7 +14,7 @@
 )
 }
 \arguments{
-\item{object}{Class "lpdensity" object, obtained by calling \code{\link{lpcde}}.}
+\item{object}{Class "lpcde" object, obtained by calling \code{\link{lpcde}}.}
 
 \item{parm}{Integer, indicating which parameters are to be given confidence intervals.}
 
@@ -27,18 +27,14 @@ uniform confidence bands (\code{TRUE}).}
 \item{CIsimul}{Positive integer, specifies the number of simulations used to construct critical values (default is \code{2000}). This
 option is ignored if \code{CIuniform=FALSE}.}
 
-\item{...}{Additional options, including (i) \code{grid} specifies a subset of grid points
-to display the bandwidth; (ii) \code{gridIndex} specifies the indices of grid points
-to display the bandwidth (this is the same as \code{parm});(iii)
-\code{CIuniform} specifies whether displaying pointwise confidence intervals
-(\code{FALSE}, default) or
-the uniform confidence band (\code{TRUE}); (iv) \code{CIsimul} specifies the number of
-simulations used to construct critical values (default is 2000).}
+\item{...}{Use \code{grid} or \code{y_grid} for nearest grid values, or
+\code{gridIndex} for row indices. Uniform inference needs full covariance.}
 }
 \value{
 \item{Estimate}{A matrix containing grid points, estimates and confidence interval end points using p- and q-th order local polynomials
 as well as bias-corrected estimates and corresponding confidence intervals.}
-\item{crit_val}{The critical value used in computing the confidence interval end points.}
+\item{crit_val}{Critical value for bias-corrected intervals.}
+\item{crit_val_conventional}{Critical value for conventional intervals.}
 }
 \description{
 The confint method for local polynomial conditional density objects.

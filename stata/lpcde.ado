@@ -2,7 +2,7 @@
 * LPCDE STATA PACKAGE -- lpcde
 * Authors: Matias D. Cattaneo, Rajita Chandak, Michael Jansson, Xinwei Ma
 ********************************************************************************
-*!version 1.0.0 2026-05-21
+*!version 1.1.0 2026-12-29
 
 capture program drop lpcde
 
@@ -30,12 +30,23 @@ program define lpcde, eclass
 		RGRId(varname numeric) ///
 		RINDex(varname numeric) ///
 		Level(real 95) ///
+		CIUniform ///
+		CISimul(integer 2000) ///
 		SEParator(integer 5) ///
 		PLot ///
 		GRAph_options(string) ///
 		]
 
 	marksample touse
+    tempname xmat resmat covmat rbcmat
+    if ((`ng' != -1 & `ng' < 1) | !inlist("`gridspacing'", "", "even", "es", "quantile")) {
+        di as err "invalid ng() or gridspacing()"
+        exit 198
+    }
+    if ("`rgrid'" != "" & "`rindex'" != "") {
+        di as err "choose either rgrid() or rindex()"
+        exit 198
+    }
 	gettoken yvar xvars : varlist
 	local dx : word count `xvars'
 
@@ -60,7 +71,11 @@ program define lpcde, eclass
 	}
 	if (`mu' < 0) local mu = min(1, `p')
 	if (`nu' < 0) local nu = min(0, `q')
-	if (`prbc' < 0) local prbc = `p' + 1
+	if ("`rbc'" != "") {
+        local prbc = `p'
+        local qrbc = `q'
+    }
+    if (`prbc' < 0) local prbc = `p' + 1
 	if (`qrbc' < 0) local qrbc = `q' + 1
 
 	foreach opt in p q prbc qrbc mu nu {
@@ -119,14 +134,24 @@ program define lpcde, eclass
 	local nonnegflag = cond("`nonneg'" == "", 0, 1)
 	local normalizeflag = cond("`normalize'" == "", 0, 1)
 
-	local has_xeval = 0
+	if ((`nonnegflag' | `normalizeflag') & (`mu' != 1 | `nu' != 0)) {
+        di as err "density constraints require mu(1) and nu(0)"
+        exit 198
+    }
+    local reps = cond("`ciuniform'" == "", 0, `cisimul')
+    if ("`ciuniform'" != "" & ("`covflag'" != "full" | `cisimul' < 1)) {
+        di as err "uniform bands require full covariance and positive cisimul()"
+        exit 198
+    }
+    local has_xeval = 0
 	if ("`xeval'" != "") {
 		local nxeval : word count `xeval'
 		if (`nxeval' != `dx') {
 			di as err "xeval(): must contain one number for each conditioning variable"
 			exit 198
 		}
-		matrix Xeval = (`xeval')
+		local xlist : subinstr local xeval " " ",", all
+        matrix `xmat' = (`xlist')
 		local has_xeval = 1
 	}
 
@@ -135,9 +160,10 @@ program define lpcde, eclass
 	local bw_scalar = .
 	if ("`bw'" != "") {
 		local has_bw = 1
+		local bwselect "user provided"
 		capture confirm number `bw'
 		if (_rc == 0) {
-			if (`bw' <= 0) {
+			if (`bw' <= 0 | missing(`bw')) {
 				di as err "bw(): must be positive"
 				exit 198
 			}
@@ -150,6 +176,10 @@ program define lpcde, eclass
 				exit 198
 			}
 			local bw_is_var = 1
+                if ("`grid'" == "" & `ng' == -1) {
+                    quietly count if !missing(`bw')
+                    local ng = r(N)
+                }
 		}
 	}
 
@@ -173,25 +203,29 @@ program define lpcde, eclass
 	tempvar temp_touse
 	qui gen byte `temp_touse' = `touse'
 
-	mata: lpcde_stata_run("`varlist'", "`temp_touse'", "`grid'", "`rgrid'", "`rindex'", "`bw'", `has_bw', `bw_is_var', `bw_scalar', `has_xeval', `ng', "`gridspacing'", `p', `q', `prbc', `qrbc', `mu', `nu', `rbcflag', "`kernel'", "`bwselect'", "`covflag'", `nonnegflag', `normalizeflag', `level')
+	mata: lpcde_stata_run("`varlist'", "`temp_touse'", "`grid'", "`rgrid'", "`rindex'", "`bw'", `has_bw', `bw_is_var', `bw_scalar', `has_xeval', `ng', "`gridspacing'", `p', `q', `prbc', `qrbc', `mu', `nu', `rbcflag', "`kernel'", "`bwselect'", "`covflag'", `nonnegflag', `normalizeflag', `level', `reps')
 
-	matrix colnames Result = y_grid bw nh est est_RBC se se_RBC CI_l CI_r index
-	local ng_result = rowsof(Result)
+	matrix colnames `resmat' = y_grid bw nh est est_RBC se se_RBC CI_l CI_r index
+	local ng_result = rowsof(`resmat')
+    if (`ng_result' > _N & ("`genvars'" != "" | "`plot'" != "")) {
+        di as err "more output rows than observations"
+        exit 198
+    }
 
 	if ("`genvars'" != "") {
 		foreach suffix in grid bw nh est est_rbc se se_rbc ci_l ci_r {
 			qui gen double `genvars'_`suffix' = .
 		}
 		forvalues i = 1/`ng_result' {
-			qui replace `genvars'_grid = Result[`i', 1] in `i'
-			qui replace `genvars'_bw = Result[`i', 2] in `i'
-			qui replace `genvars'_nh = Result[`i', 3] in `i'
-			qui replace `genvars'_est = Result[`i', 4] in `i'
-			qui replace `genvars'_est_rbc = Result[`i', 5] in `i'
-			qui replace `genvars'_se = Result[`i', 6] in `i'
-			qui replace `genvars'_se_rbc = Result[`i', 7] in `i'
-			qui replace `genvars'_ci_l = Result[`i', 8] in `i'
-			qui replace `genvars'_ci_r = Result[`i', 9] in `i'
+			qui replace `genvars'_grid = `resmat'[`i', 1] in `i'
+			qui replace `genvars'_bw = `resmat'[`i', 2] in `i'
+			qui replace `genvars'_nh = `resmat'[`i', 3] in `i'
+			qui replace `genvars'_est = `resmat'[`i', 4] in `i'
+			qui replace `genvars'_est_rbc = `resmat'[`i', 5] in `i'
+			qui replace `genvars'_se = `resmat'[`i', 6] in `i'
+			qui replace `genvars'_se_rbc = `resmat'[`i', 7] in `i'
+			qui replace `genvars'_ci_l = `resmat'[`i', 8] in `i'
+			qui replace `genvars'_ci_r = `resmat'[`i', 9] in `i'
 		}
 		label variable `genvars'_grid "lpcde: y grid point"
 		label variable `genvars'_bw "lpcde: bandwidth"
@@ -222,7 +256,7 @@ program define lpcde, eclass
 	disp in smcl in gr "{ralign 4:Index}" _col(7) "{ralign 9:y_grid}" _col(17) "{ralign 9:B.W.}" _col(27) "{ralign 7:Eff.n}" _col(36) "{ralign 10:Est.}" _col(48) "{ralign 10:Std.Err.}" _col(60) "{ralign 20:`level'% C.I.}"
 	disp in smcl in gr "{hline 82}"
 	forvalues i = 1/`ng_result' {
-		disp in smcl in gr %4.0f Result[`i', 10] _col(7) in ye %9.4f Result[`i', 1] _col(17) %9.4f Result[`i', 2] _col(27) %7.0f Result[`i', 3] _col(36) %10.4f Result[`i', 4] _col(48) %10.4f Result[`i', 6] _col(60) %10.4f Result[`i', 8] _col(71) %10.4f Result[`i', 9]
+		disp in smcl in gr %4.0f `resmat'[`i', 10] _col(7) in ye %9.4f `resmat'[`i', 1] _col(17) %9.4f `resmat'[`i', 2] _col(27) %7.0f `resmat'[`i', 3] _col(36) %10.4f `resmat'[`i', 4] _col(48) %10.4f `resmat'[`i', 6] _col(60) %10.4f `resmat'[`i', 8] _col(71) %10.4f `resmat'[`i', 9]
 		if (`i' != `ng_result' & `separator' > 1 & mod(`i', `separator') == 0) {
 			disp in smcl in gr "{hline 82}"
 		}
@@ -236,10 +270,10 @@ program define lpcde, eclass
 		qui gen double `plot_cil' = .
 		qui gen double `plot_cir' = .
 		forvalues i = 1/`ng_result' {
-			qui replace `plot_grid' = Result[`i', 1] in `i'
-			qui replace `plot_est' = Result[`i', 4] in `i'
-			qui replace `plot_cil' = Result[`i', 8] in `i'
-			qui replace `plot_cir' = Result[`i', 9] in `i'
+			qui replace `plot_grid' = `resmat'[`i', 1] in `i'
+			qui replace `plot_est' = `resmat'[`i', 4] in `i'
+			qui replace `plot_cil' = `resmat'[`i', 8] in `i'
+			qui replace `plot_cir' = `resmat'[`i', 9] in `i'
 		}
 		if (`"`graph_options'"' == "") {
 			local graph_options = `"legend(off) title("lpcde (p=`p', q=`q', mu=`mu', nu=`nu')") xtitle("y grid") ytitle("")"'
@@ -264,7 +298,7 @@ program define lpcde, eclass
 	ereturn local kernel = "`kernel'"
 	ereturn local bwselect = "`bwselect'"
 	ereturn local covflag = "`covflag'"
-	ereturn matrix result = Result
-	ereturn matrix CovMat = CovMat
-	ereturn matrix CovMat_RBC = CovMat_RBC
+	ereturn matrix result = `resmat'
+	ereturn matrix CovMat = `covmat'
+	ereturn matrix CovMat_RBC = `rbcmat'
 end

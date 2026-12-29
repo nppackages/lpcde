@@ -20,131 +20,147 @@
 #' @param kernel_type Kernel function choice.
 #' @param cov_flag Flag for covariance estimation option.
 #' @param rbc Boolean for whether to return RBC estimate and standard errors.
-# @param var_type String. type of variance estimator to implement.
-# choose from "ustat" and "asymp".
+#' @param nonneg,normalize Apply optional density constraints.
 #' @return Conditional density estimate at all grid points.
 #' @keywords internal
 #' @importFrom Rdpack reprompt
 lpcde_fn <- function(y_data, x_data, y_grid, x, p, q, p_RBC, q_RBC, bw, mu, nu,
-                     cov_flag, kernel_type, rbc = FALSE) {
-  sd_y <- stats::sd(y_data)
-  sd_x <- apply(x_data, 2, stats::sd)
-  mx <- apply(x_data, 2, mean)
-  my <- mean(y_data)
-  # y_data = (y_data - my)/sd_y
-  # y_grid = (y_grid-my)/sd_y
-  d <- ncol(x_data)
-  x_data <- sweep(x_data, 2, mx) / sd_x
-  x <- matrix(x, ncol = d)
-  x <- sweep(x, MARGIN = 2, STATS = matrix(mx, ncol = d)) / sd_x
-  # initializing output vectors
-  est <- matrix(0L, nrow = length(y_grid), ncol = 1)
-  se <- matrix(0L, nrow = length(y_grid), ncol = 1)
-
-  # estimate
-  f_hat_val <- fhat(
-    x_data = x_data, y_data = y_data, x = x, y_grid = y_grid, p = p, q = q,
-    mu = mu, nu = nu, h = bw, kernel_type = kernel_type
-  )
-  est <- f_hat_val$est
-  eff.n <- f_hat_val$eff.n
-  est_flag <- f_hat_val$singular_flag
-
-  # standard errors
-  if (cov_flag == "off") {
-    covMat <- NA
-    c_flag <- FALSE
-    se <- rep(NA, length(y_grid))
-  } else {
-    covmat <- cov_hat(
-      x_data = x_data, y_data = y_data, x = x, y_grid = y_grid, p = p, q = q,
-      mu = mu, nu = nu, h = bw, kernel_type = kernel_type, cov_flag = cov_flag
-    )
-    covMat <- covmat$cov
-    c_flag <- covmat$singular_flag
-    se <- sqrt(abs(diag(covMat))) * sd_y * mean(sd_x)
+                     cov_flag, kernel_type, rbc = FALSE, nonneg = FALSE, normalize = FALSE) {
+  fit <- function(py, qx) {
+    .local_fit(x_data, y_data, x, y_grid, bw, py, qx, mu, nu, kernel_type,
+               cov_flag, nonneg, normalize)
   }
+  a <- fit(p, q)
+  b <- if (!rbc || (p == p_RBC && q == q_RBC)) a else fit(p_RBC, q_RBC)
+  list(est = cbind(y_grid, bw, est = a$est, est_RBC = b$est, se = a$se, se_RBC = b$se),
+       CovMat = list(CovMat = a$cov, CovMat_RBC = b$cov), x = x,
+       eff_n = .counts(x_data, y_data, x, y_grid, bw),
+       singular_flag = a$singular_flag || b$singular_flag)
+}
 
-  if (rbc) {
-    est_rbc <- matrix(0L, nrow = length(y_grid), ncol = 1)
-    se_rbc <- matrix(0L, nrow = length(y_grid), ncol = 1)
-    if (p_RBC == p && q_RBC == q) {
-      est_rbc <- est
-      se_rbc <- se
-      covMat_rbc <- covMat
+.counts <- function(X, y, x, grid, bw) {
+  dx <- apply(abs(sweep(sweep(X, 2, x), 2, apply(X, 2, stats::sd), "/")), 1, max)
+  sy <- stats::sd(y)
+  vapply(seq_along(grid), function(i) {
+    sum(dx <= bw[i] & abs(y - grid[i]) / sy <= bw[i])
+  }, integer(1))
+}
 
-      rbc_flag <- f_hat_val$singular_flag
-      c_rbc_flag <- covmat$singular_flag
-    } else {
-      # estimate
-      f_hat_rbc <- fhat(
-        x_data = x_data, y_data = y_data, x = x, y_grid = y_grid, p = p_RBC,
-        q = q_RBC, mu = mu, nu = nu, h = bw, kernel_type = kernel_type
-      )
+# Linear map from responses to coefficients of a weighted polynomial.
+.local_map <- function(z, powers, derivative, scale, kernel) {
+  inside <- rowSums(abs(z) > 1) == 0
+  if (sum(inside) < nrow(powers)) return(NULL)
+  z[!inside, ] <- 0
+  w <- as.numeric(inside)
+  design <- matrix(1, nrow(z), nrow(powers))
+  for (j in seq_len(ncol(z))) {
+    if (kernel == "triangular") w <- w * (1 - abs(z[, j]))
+    if (kernel == "epanechnikov") w <- w * (1 - z[, j]^2)
+    design <- design * outer(z[, j], powers[, j], "^")
+  }
+  s <- svd(sqrt(w) * design)
+  if (min(s$d) <= .Machine$double.eps * max(dim(design)) * max(s$d)) return(NULL)
+  L <- s$v %*% (t(s$u * sqrt(w)) / s$d)
+  e <- numeric(nrow(powers))
+  for (i in which(rowSums(powers) == derivative)) {
+    e[i] <- prod(factorial(powers[i, ]) / scale^powers[i, ])
+  }
+  list(design = design, L = L, e = e)
+}
 
-      est_rbc <- f_hat_rbc$est
-      rbc_flag <- f_hat_rbc$singular_flag
-      # covariance matrix
+.trapezoids <- function(grid) {
+  idx <- order(grid)
+  widths <- diff(grid[idx])
+  if (!length(widths) || any(widths <= 0)) {
+    stop("Normalization requires at least two distinct, nonrepeated grid points.")
+  }
+  w <- numeric(length(grid))
+  w[idx] <- (c(0, widths) + c(widths, 0)) / 2
+  w
+}
 
-      # standard errors
-      if (cov_flag == "off") {
-        covMat_rbc <- NA
-        c_rbc_flag <- FALSE
-        se_rbc <- rep(NA, length(y_grid))
-      } else {
-        covmat_rbc <- cov_hat(
-          x_data = x_data, y_data = y_data, x = x, y_grid = y_grid,
-          p = p_RBC, q = q_RBC, mu = mu, nu = nu, h = bw,
-          kernel_type = kernel_type, cov_flag = cov_flag
-        )
-        covMat_rbc <- covmat_rbc$cov
-        c_rbc_flag <- covmat_rbc$singular_flag
-        se_rbc <- sqrt(abs(diag(covMat_rbc))) * sd_y * mean(sd_x)
+.local_fit <- function(X, y, x, grid, bw, p, q, mu, nu, kernel, cov_flag, nonneg, normalize) {
+  n <- length(y)
+  ng <- length(grid)
+  sx <- apply(X, 2, stats::sd)
+  sy <- stats::sd(y)
+  idx <- order(y)
+  dx <- sweep(sweep(X[idx, , drop = FALSE], 2, x), 2, sx, "/")
+  y <- y[idx]
+  first <- match(y, y)
+  last <- findInterval(y, y)
+  if (choose(ncol(X) + q, q) > n || p + 1 > n) {
+    missing <- rep(NA_real_, ng)
+    cov <- if (cov_flag == "off") NA else matrix(NA_real_, ng, ng)
+    return(list(est = missing, se = missing, cov = cov, singular_flag = TRUE))
+  }
+  px <- .powers(ncol(X), q)
+  py <- .powers(1, p)
+  inference <- cov_flag != "off"
+  values <- matrix(NA_real_, 1 + n * inference, ng)
+  for (i in seq_along(grid)) {
+    h <- bw[i]
+    xf <- .local_map(dx / h, px, nu, sx * h, kernel)
+    yf <- .local_map(matrix((y - grid[i]) / sy / h), py, mu, sy * h, kernel)
+    if (is.null(xf) || is.null(yf)) next
+    B <- xf$design
+    A <- yf$design
+    # All first-stage coefficients at the last index of each tied group.
+    P <- apply(t(xf$L), 2, cumsum)[last, , drop = FALSE]
+    D <- yf$L %*% P
+    values[1, i] <- crossprod(yf$e, D %*% xf$e)
+    if (!inference) next
+    rx <- 1 - rowSums(B * t(xf$L))
+    ry <- 1 - rowSums(A * t(yf$L))
+    # Refit high-leverage deletions to distinguish rank loss from cancellation.
+    unstable <- which(rx < 1e-6 | ry < 1e-6)
+    rx[unstable] <- ry[unstable] <- 1
+    # A rank-one deletion in both regressions. The reverse sum includes
+    # every threshold greater than or equal to the deleted outcome.
+    lx <- as.vector(crossprod(xf$L, xf$e)) / rx
+    ly <- as.vector(crossprod(yf$L, yf$e)) / ry
+    tail_map <- apply(t(yf$L), 2, function(a) rev(cumsum(rev(a))))[first, , drop = FALSE]
+    delta <- B %*% t(D) - tail_map
+    cross <- rowSums(A * delta) - rowSums(B * P) + 1
+    values[-1, i] <- values[1, i] + lx * (delta %*% yf$e) +
+      ly * ((A %*% D - P) %*% xf$e + lx * cross)
+    for (j in unstable) {
+      xj <- .local_map(dx[-j, , drop = FALSE] / h, px, nu, sx * h, kernel)
+      yj <- .local_map(matrix((y[-j] - grid[i]) / sy / h), py, mu, sy * h, kernel)
+      if (is.null(xj) || is.null(yj)) {
+        values[j + 1, i] <- NA_real_
+        break
       }
+      ends <- last[-j] - (last[-j] >= j)
+      cdf <- cumsum(crossprod(xj$L, xj$e))[ends]
+      values[j + 1, i] <- crossprod(yj$e, yj$L %*% cdf)
     }
-
-    # with rbc results
-    if (est_flag == TRUE | c_flag == TRUE | rbc_flag == TRUE | c_rbc_flag == TRUE) {
-      singular_flag <- TRUE
-    } else {
-      singular_flag <- FALSE
-    }
-    x <- x * sd_x + mx
-    # y_grid = y_grid*sd_y + my
-    estimate <- cbind(y_grid, bw, est, est_rbc, se, se_rbc)
-    colnames(estimate) <- c("y_grid", "bw", "est", "est_RBC", "se", "se_RBC")
-    rownames(estimate) <- c()
-    est_result <- list(
-      "est" = estimate,
-      "CovMat" = list(
-        "CovMat" = covMat,
-        "CovMat_RBC" = covMat_rbc
-      ),
-      "x" = x, "eff_n" = eff.n, "singular_flag" = singular_flag
-    )
-  } else {
-    # without rbc results
-    # setting rbc values to be the same as non-rbc values
-    est_rbc <- est
-    se_rbc <- se
-    covMat_rbc <- covMat
-    # generating matrices and list to return
-    x <- x * sd_x + mx
-    # y_grid = y_grid*sd_y + my
-    estimate <- cbind(y_grid, bw, est, est_rbc, se, se_rbc)
-    colnames(estimate) <- c("y_grid", "bw", "est", "est_RBC", "se", "se_RBC")
-    rownames(estimate) <- c()
-    est_result <- list(
-      "est" = estimate,
-      "CovMat" = list(
-        "CovMat" = covMat,
-        "CovMat_RBC" = covMat_rbc
-      ),
-      "x" = x, "eff_n" = eff.n, "singular_flag" = singular_flag
-    )
   }
-
-  return(est_result)
+  if (nonneg) values[values < 0] <- 0
+  if (normalize) {
+    mass <- as.vector(values %*% .trapezoids(grid))
+    bad <- !is.finite(mass) | mass <= 0
+    if (any(bad)) {
+      warning("Nonpositive or unavailable density mass. Affected normalized fits are missing.")
+      mass[bad] <- NA_real_
+    }
+    values <- values / mass
+    if (bad[1]) values[] <- NA_real_
+  }
+  se <- rep(NA_real_, ng)
+  cov <- NA
+  if (inference) {
+    loo <- values[-1, , drop = FALSE]
+    centered <- sweep(loo, 2, colMeans(loo))
+    if (cov_flag == "diag") {
+      cov <- matrix(NA_real_, ng, ng)
+      diag(cov) <- (n - 1) / n * colSums(centered^2)
+    } else {
+      cov <- (n - 1) / n * crossprod(centered)
+    }
+    se <- sqrt(diag(cov))
+  }
+  list(est = values[1, ], se = se, cov = cov, singular_flag = any(!is.finite(values)))
 }
 
 #' @title Estimator construction
@@ -162,158 +178,8 @@ lpcde_fn <- function(y_data, x_data, y_grid, x, p, q, p_RBC, q_RBC, bw, mu, nu,
 #' @return Conditional density estimate at all grid points.
 #' @keywords internal
 fhat <- function(x_data, y_data, x, y_grid, p, q, mu, nu, h, kernel_type) {
-  # setting constants
-  n <- length(y_data)
-  d <- ncol(x_data)
-  ng <- length(y_grid)
-  x <- matrix(x, ncol = d)
-  singular_flag <- FALSE
-  solve_checked <- function(mat, size) {
-    if (check_inv(mat)[1] == TRUE) {
-      return(solve(mat))
-    }
-    singular_flag <<- TRUE
-    matrix(0L, nrow = size, ncol = size)
-  }
-
-  # x basis vector
-  e_nu <- basis_vec(x, q, nu)
-
-  # y basis vector
-  e_mu <- basis_vec(0, p, mu)
-
-  f_hat <- matrix(0L, nrow = ng)
-  nh_vec <- matrix(0L, nrow = ng)
-
-  if (length(unique(h)) == 1) {
-    h <- h[1]
-    # localization for x
-    idx <- which(rowSums(abs(sweep(x_data, 2, x)) <= h) == d)
-    # print(x_data)
-
-    x_idx <- matrix(x_data[idx, ], ncol = d)
-    y_idx <- y_data[idx]
-
-    # idx of ordering wrt y
-    sort_idx <- sort(y_idx, index.return = TRUE)$ix
-
-    # sorting datasets
-    y_sorted <- as.matrix(y_idx[sort_idx])
-    x_sorted <- matrix(x_idx[sort_idx, ], ncol = d)
-
-    # x constants
-    x_scaled <- sweep(x_sorted, 2, x) / (h^d)
-    if (length(x_scaled) == 0) {
-      bx <- 0
-    } else {
-      sx_mat <- solve_checked(S_x(x_scaled, q, kernel_type) / (n * h^d), length(e_nu))
-      bx <- b_x(x_scaled, sx_mat, e_nu, q, kernel_type)
-    }
-
-    for (j in 1:ng) {
-      y <- y_grid[j]
-      y_scaled <- (y_sorted - y) / h
-      y_elems <- which(abs(y_scaled) <= 1)
-
-      if (length(y_elems) <= 5) {
-        f_hat[j] <- 0
-        nh_vec[j] <- length(y_elems)
-      } else {
-        if (mu == 0) {
-          sx_mat <- solve_checked(S_x(as.matrix(x_scaled[y_elems, ]), q, kernel_type) / (n * h^d), length(e_nu))
-          bx <- b_x(x_scaled, sx_mat, e_nu, q, kernel_type)
-          # sy matrix
-          sy_mat <- solve_checked(S_x(as.matrix(y_scaled), p, kernel_type) / (n * h), length(e_mu))
-
-          # y constants
-          ax <- b_x(y_scaled, sy_mat, e_mu, p, kernel_type)
-
-          # adding and multiplying
-          f_hat[j] <- ax[y_elems] %*% cumsum(bx[y_elems])
-
-          # number of datapoints used
-          nh_vec[j] <- length(y_elems)
-        } else {
-          # sy matrix
-          sy_mat <- solve_checked(S_x(as.matrix(y_scaled[y_elems]), p, kernel_type) / (n * h), length(e_mu))
-
-          # y constants
-          ax <- b_x(as.matrix(y_scaled[y_elems]), sy_mat, e_mu, p, kernel_type)
-
-          # adding and multiplying
-          f_hat[j] <- ax %*% cumsum(bx[y_elems])
-
-          # number of datapoints used
-          nh_vec[j] <- length(y_elems)
-        }
-      }
-    }
-
-    # scaling
-    f_hat <- f_hat / (n^2 * h^(d + mu + nu + 1))
-  } else {
-    for (j in 1:ng) {
-      # localization for x
-      idx <- which(rowSums(abs(sweep(x_data, 2, x)) <= h[j]) == d)
-
-      x_data_loc <- matrix(x_data[idx, ], ncol = d)
-      y_data_loc <- y_data[idx]
-
-      # idx of ordering wrt y
-      sort_idx <- sort(y_data_loc, index.return = TRUE)$ix
-
-      # sorting datasets
-      y_data_loc <- as.matrix(y_data_loc[sort_idx])
-      x_data_loc <- matrix(x_data_loc[sort_idx, ], ncol = d)
-
-      # x constants
-      x_scaled <- sweep(x_data_loc, 2, x) / (h[j]^d)
-      sx_mat <- solve_checked(S_x(as.matrix(x_scaled), q, kernel_type) / (n * h[j]^d), length(e_nu))
-      bx <- b_x(as.matrix(x_scaled), sx_mat, e_nu, q, kernel_type)
-
-      y <- y_grid[j]
-      y_scaled <- (y_data_loc - y) / h[j]
-      y_elems <- which(abs(y_scaled) <= 1)
-
-      if (length(y_elems) <= 5) {
-        f_hat[j] <- 0
-        nh_vec[j] <- length(y_elems)
-      } else {
-        if (mu == 0) {
-          sx_mat <- solve_checked(S_x(as.matrix(x_scaled[y_elems, ]), q, kernel_type) / (n * h[j]^d), length(e_nu))
-          bx <- b_x(as.matrix(x_scaled), sx_mat, e_nu, q, kernel_type)
-          # sy matrix
-          sy_mat <- solve_checked(S_x(as.matrix(y_scaled), p, kernel_type) / (n * h[j]), length(e_mu))
-
-          # y constants
-          ax <- b_x(matrix(y_scaled), sy_mat, e_mu, p, kernel_type)
-
-          # adding and multiplying
-          f_hat[j] <- ax %*% cumsum(bx[y_elems])
-
-          # scaling
-          f_hat[j] <- f_hat[j] / (n^2 * h[j]^(d + mu + nu + 1))
-          # number of datapoints used
-          nh_vec[j] <- length(y_elems)
-        } else {
-          # sy matrix
-          sy_mat <- solve_checked(S_x(as.matrix(y_scaled[y_elems]), p, kernel_type) / (n * h[j]), length(e_mu))
-
-          # y constants
-          ax <- b_x(matrix(y_scaled[y_elems]), sy_mat, e_mu, p, kernel_type)
-
-          # adding and multiplying
-          f_hat[j] <- ax %*% cumsum(bx[y_elems])
-
-          # scaling
-          f_hat[j] <- f_hat[j] / (n^2 * h[j]^(d + mu + nu + 1))
-          # number of datapoints used
-          nh_vec[j] <- length(y_elems)
-        }
-      }
-    }
-  }
-  return(list("est" = f_hat, "eff.n" = nh_vec, "singular_flag" = singular_flag))
+  fit <- .local_fit(x_data, y_data, x, y_grid, h, p, q, mu, nu, kernel_type, "off", FALSE, FALSE)
+  list(est = fit$est, eff.n = .counts(x_data, y_data, x, y_grid, h), singular_flag = fit$singular_flag)
 }
 
 #' @title cov_hat: covariance estimator
@@ -334,303 +200,9 @@ fhat <- function(x_data, y_data, x, y_grid, p, q, mu, nu, h, kernel_type) {
 #' @return Covariance matrix for all the grid points
 #' @keywords internal
 cov_hat <- function(x_data, y_data, x, y_grid, p, q, mu, nu, h, kernel_type, cov_flag) {
-  # setting constants
-  n <- length(y_data)
-  d <- ncol(x_data)
-  ng <- length(y_grid)
-
-  singular_flag <- FALSE
-  solve_checked <- function(mat, size) {
-    if (check_inv(mat)[1] == TRUE) {
-      return(solve(mat))
-    }
-    singular_flag <<- TRUE
-    matrix(0L, nrow = size, ncol = size)
-  }
-  # x basis vector
-  e_nu <- basis_vec(x, q, nu)
-
-  # y basis vector
-  e_mu <- basis_vec(1, p, mu)
-
-  theta_at <- function(y, h_val) {
-    if (mu == 0) {
-      fhat(
-        x_data = x_data, y_data = y_data, x = x, y_grid = y, p = 2,
-        q = 1, mu = 0, nu = 0, h = h_val, kernel_type = kernel_type
-      )$est
-    } else {
-      fhat(
-        x_data = x_data, y_data = y_data, x = x, y_grid = y, p = p,
-        q = q, mu = mu, nu = nu, h = h_val, kernel_type = kernel_type
-      )$est
-    }
-  }
-
-  if (length(unique(h)) == 1) {
-    h <- h[1]
-    # localization for x
-    idx <- which(rowSums(abs(sweep(x_data, 2, x)) <= h) == d)
-
-    x_idx <- as.matrix(x_data[idx, ])
-    y_idx <- y_data[idx]
-
-    # idx of ordering wrt y
-    sort_idx <- sort(y_idx, index.return = TRUE)$ix
-
-    # sorting datasets
-    y_sorted <- as.matrix(y_idx[sort_idx])
-    x_sorted <- as.matrix(x_idx[sort_idx, ])
-
-    # x constants
-    x_scaled <- sweep(x_sorted, 2, x) / (h^d)
-    if (length(x_scaled) == 0) {
-      bx <- 0
-    } else {
-      sx_mat <- solve_checked(S_x(x_scaled, q, kernel_type) / (n * h^d), length(e_nu))
-      bx <- b_x(x_scaled, sx_mat, e_nu, q, kernel_type)
-    }
-
-
-    # initialize matrix
-    c_hat <- matrix(0L, nrow = ng, ncol = ng)
-    theta_vals <- vapply(y_grid, theta_at, numeric(1), h_val = h)
-
-    if (cov_flag == "diag") {
-      c_hat <- matrix(NA, nrow = ng, ncol = ng)
-      for (i in 1:ng) {
-        # relevant entries w.r.t. y and y_prime
-        y <- y_grid[i]
-        y_prime <- y_grid[i]
-        y_scaled <- (y_sorted - y) / h
-        yp_scaled <- (y_sorted - y_prime) / h
-        y_elems <- which(abs(y_scaled) <= 1)
-        yp_elems <- which(abs(yp_scaled) <= 1)
-        elems <- intersect(y_elems, yp_elems)
-
-        if (length(elems) <= 5) {
-          c_hat[i, i] <- 0
-        } else {
-          if (mu == 0) {
-            sx_mat <- solve_checked(S_x(as.matrix(x_scaled[y_elems, ] / (n * h^d)), q, kernel_type), length(e_nu))
-            bx <- b_x(as.matrix(x_scaled), sx_mat, e_nu, q, kernel_type)
-            # sy matrix
-            sy_mat <- solve_checked(S_x(as.matrix(y_scaled[y_elems]), p, kernel_type) / (n * h), length(e_mu))
-            syp_mat <- solve_checked(S_x(as.matrix(yp_scaled[yp_elems]), p, kernel_type) / (n * h), length(e_mu))
-
-            # computing y and yprime vectors
-            a_y <- b_x(matrix(y_scaled[elems]), sy_mat, e_mu, p, kernel_type)
-            a_yp <- b_x(matrix(yp_scaled[elems]), syp_mat, e_mu, p, kernel_type)
-
-            # part 1 of the sum
-            aj <- cumsum(a_y)
-            ak <- cumsum(a_yp)
-          } else {
-            # sy matrix
-            sy_mat <- solve_checked(S_x(as.matrix(y_scaled[y_elems]), p, kernel_type) / (n * h), length(e_mu))
-            syp_mat <- solve_checked(S_x(as.matrix(yp_scaled[yp_elems]), p, kernel_type) / (n * h), length(e_mu))
-
-            # computing y and yprime vectors
-            a_y <- b_x(as.matrix(y_scaled[y_elems]), sy_mat, e_mu, p, kernel_type)
-            a_yp <- b_x(as.matrix(yp_scaled[elems]), syp_mat, e_mu, p, kernel_type)
-
-            # part 1 of the sum
-            aj <- cumsum(a_y)
-            ak <- cumsum(a_yp)
-          }
-
-          # populating matrix
-          for (k in 1:length(elems)) {
-            t_1 <- aj[k] * ak[k]
-            t_2 <- (n - k) * a_yp[k] * aj[k]
-            t_3 <- (n - k) * a_y[k] * ak[k]
-            t_4 <- (n - k)^2 * a_y[k] * a_yp[k]
-            c_hat[i, i] <- c_hat[i, i] + bx[1, elems[k]]^2 * (t_1 + t_2 + t_3 + t_4)
-          }
-        }
-        # estimated means
-        theta_y <- theta_vals[i]
-        theta_yp <- theta_vals[i]
-
-        # filling matrix, using symmetry
-        c_hat[i, i] <- c_hat[i, i] / (n * (n - 1)^2) - theta_y * theta_yp / n^2
-      }
-    } else if (cov_flag == "full") {
-      for (i in 1:ng) {
-        for (j in 1:i) {
-          # relevant entries w.r.t. y and y_prime
-          y <- y_grid[i]
-          y_prime <- y_grid[j]
-          y_scaled <- (y_sorted - y) / h
-          yp_scaled <- (y_sorted - y_prime) / h
-          y_elems <- which(abs(y_scaled) <= 1)
-          yp_elems <- which(abs(yp_scaled) <= 1)
-          elems <- intersect(y_elems, yp_elems)
-
-          if (length(elems) <= 5) {
-            c_hat[i, j] <- 0
-            c_hat[j, i] <- 0
-          } else {
-            if (mu == 0) {
-              sx_mat <- solve_checked(S_x(as.matrix(x_scaled[y_elems, ] / (n * h^d)), q, kernel_type), length(e_nu))
-              bx <- b_x(as.matrix(x_scaled), sx_mat, e_nu, q, kernel_type)
-              # sy matrix
-              sy_mat <- solve_checked(S_x(as.matrix(y_scaled[y_elems]), p, kernel_type) / (n * h), length(e_mu))
-              syp_mat <- solve_checked(S_x(as.matrix(yp_scaled[yp_elems]), p, kernel_type) / (n * h), length(e_mu))
-
-              # computing y and yprime vectors
-              a_y <- b_x(matrix(y_scaled[elems]), sy_mat, e_mu, p, kernel_type)
-              a_yp <- b_x(matrix(yp_scaled[elems]), syp_mat, e_mu, p, kernel_type)
-
-              # part 1 of the sum
-              aj <- cumsum(a_y)
-              ak <- cumsum(a_yp)
-            } else {
-              # sy matrix
-              sy_mat <- solve_checked(S_x(as.matrix(y_scaled[y_elems]), p, kernel_type) / (n * h), length(e_mu))
-              syp_mat <- solve_checked(S_x(as.matrix(yp_scaled[yp_elems]), p, kernel_type) / (n * h), length(e_mu))
-
-              # computing y and yprime vectors
-              a_y <- b_x(as.matrix(y_scaled[y_elems]), sy_mat, e_mu, p, kernel_type)
-              a_yp <- b_x(as.matrix(yp_scaled[elems]), syp_mat, e_mu, p, kernel_type)
-
-              # part 1 of the sum
-              aj <- cumsum(a_y)
-              ak <- cumsum(a_yp)
-            }
-
-            # populating matrix
-            for (k in 1:length(elems)) {
-              t_1 <- aj[k] * ak[k]
-              t_2 <- (n - k) * a_yp[k] * aj[k]
-              t_3 <- (n - k) * a_y[k] * ak[k]
-              t_4 <- (n - k)^2 * a_y[k] * a_yp[k]
-              c_hat[i, j] <- c_hat[i, j] + bx[1, elems[k]]^2 * (t_1 + t_2 + t_3 + t_4)
-            }
-          }
-          # estimated means
-          theta_y <- theta_vals[i]
-          theta_yp <- theta_vals[j]
-
-          # filling matrix, using symmetry
-          c_hat[i, j] <- c_hat[i, j] / (n * (n - 1)^2) - theta_y * theta_yp / n^2
-          c_hat[j, i] <- c_hat[i, j]
-        }
-      }
-    }
-    if (mu == 0) {
-      c_hat <- sweep(sweep(c_hat, MARGIN = 1, FUN = "*", STATS = 1 / (n * h^(d + mu + nu))),
-        MARGIN = 2, FUN = "*", STATS = 1 / (n * h^(d + mu + nu))
-      )
-    } else {
-      c_hat <- sweep(sweep(c_hat, MARGIN = 1, FUN = "*", STATS = 1 / (n * h^(d + mu + nu + 1))),
-        MARGIN = 2, FUN = "*", STATS = 1 / (n * h^(d + mu + nu + 1))
-      )
-      diag(c_hat) <- diag(c_hat / 2)
-    }
-  } else {
-    # initialize matrix
-    c_hat <- matrix(0L, nrow = ng, ncol = ng)
-    theta_vals <- vapply(seq_len(ng), function(i) theta_at(y_grid[i], h[i]), numeric(1))
-
-    for (i in 1:ng) {
-      for (j in 1:i) {
-        hx <- mean(h[i], h[j])
-        # localization for x
-        idx <- which(rowSums(abs(sweep(x_data, 2, x)) <= hx) == d)
-
-        x_data_loc <- matrix(x_data[idx, ], ncol = d)
-        y_data_loc <- y_data[idx]
-
-        # idx of ordering wrt y
-        sort_idx <- sort(y_data_loc, index.return = TRUE)$ix
-
-        # sorting datasets
-        y_data_loc <- matrix(y_data_loc[sort_idx])
-        x_data_loc <- matrix(x_data_loc[sort_idx, ], ncol = d)
-
-        # x constants
-        x_scaled <- sweep(x_data_loc, 2, x) / (hx^d)
-        sx_mat <- solve_checked(S_x(matrix(x_scaled, ncol = d), q, kernel_type) / (n * hx^d), length(e_nu))
-        bx <- b_x(matrix(x_scaled, ncol = d), sx_mat, e_nu, q, kernel_type)
-
-        # relevant entries wrt y and y_prime
-        y <- y_grid[i]
-        y_prime <- y_grid[j]
-        y_scaled <- (y_data_loc - y) / h[i]
-        yp_scaled <- (y_data_loc - y_prime) / h[j]
-        y_elems <- which(abs(y_scaled) <= 1)
-        yp_elems <- which(abs(yp_scaled) <= 1)
-        elems <- intersect(y_elems, yp_elems)
-
-        if (length(elems) <= 5) {
-          c_hat[i, j] <- 0
-          c_hat[j, i] <- 0
-        } else {
-          if (mu == 0) {
-            sx_mat <- solve_checked(S_x(as.matrix(x_scaled[y_elems, ] / (n * hx^d)), q, kernel_type), length(e_nu))
-            bx <- b_x(as.matrix(x_scaled), sx_mat, e_nu, q, kernel_type)
-            # sy matrix
-            sy_mat <- solve_checked(S_x(as.matrix(y_scaled[y_elems]), p, kernel_type) / (n * h[i]), length(e_mu))
-            syp_mat <- solve_checked(S_x(as.matrix(yp_scaled[yp_elems]), p, kernel_type) / (n * h[j]), length(e_mu))
-
-            # computing y and yprime vectors
-            a_y <- b_x(matrix(y_scaled[elems]), sy_mat, e_mu, p, kernel_type)
-            a_yp <- b_x(matrix(yp_scaled[elems]), syp_mat, e_mu, p, kernel_type)
-
-            # part 1 of the sum
-            aj <- cumsum(a_y)
-            ak <- cumsum(a_yp)
-          } else {
-            # sy matrix
-            sy_mat <- solve_checked(S_x(as.matrix(y_scaled[y_elems]), p, kernel_type) / (n * h[i]), length(e_mu))
-            syp_mat <- solve_checked(S_x(as.matrix(yp_scaled[yp_elems]), p, kernel_type) / (n * h[j]), length(e_mu))
-
-            # computing y and yprime vectors
-            a_y <- b_x(matrix(y_scaled[elems]), sy_mat, e_mu, p, kernel_type)
-            a_yp <- b_x(matrix(yp_scaled[elems]), syp_mat, e_mu, p, kernel_type)
-
-            # part 1 of the sum
-            aj <- cumsum(a_y)
-            ak <- cumsum(a_yp)
-          }
-
-          # populating matrix
-          for (k in 1:length(elems)) {
-            t_1 <- aj[k] * ak[k]
-            t_2 <- (n - k) * a_yp[k] * aj[k]
-            t_3 <- (n - k) * a_y[k] * ak[k]
-            t_4 <- (n - k)^2 * a_y[k] * a_yp[k]
-            c_hat[i, j] <- c_hat[i, j] + bx[1, elems[k]]^2 * (t_1 + t_2 + t_3 + t_4)
-          }
-        }
-        # estimated means
-        theta_y <- theta_vals[i]
-        theta_yp <- theta_vals[j]
-
-        # filling matrix, using symmetry
-        c_hat[i, j] <- c_hat[i, j] / (n * (n - 1)^2) - theta_y * theta_yp / n^2
-        c_hat[j, i] <- c_hat[i, j]
-      }
-    }
-
-    if (mu == 0) {
-      c_hat <- sweep(sweep(c_hat, MARGIN = 1, FUN = "*", STATS = 1 / (n * h^(d + mu + nu))),
-        MARGIN = 2, FUN = "*", STATS = 1 / (n * h^(d + mu + nu))
-      )
-    } else {
-      c_hat <- sweep(sweep(c_hat, MARGIN = 1, FUN = "*", STATS = 1 / (n * h^(d + mu + nu + 1))),
-        MARGIN = 2, FUN = "*", STATS = 1 / (n * h^(d + mu + nu + 1))
-      )
-      diag(c_hat) <- diag(c_hat / 2)
-    }
-  }
-
-  return(list("cov" = c_hat, "singular_flag" = singular_flag))
+  fit <- .local_fit(x_data, y_data, x, y_grid, h, p, q, mu, nu, kernel_type, cov_flag, FALSE, FALSE)
+  list(cov = fit$cov, singular_flag = fit$singular_flag)
 }
-#######################################################################################
-# Supplemental Functions
-#######################################################################################
 
 #' @title bx
 #' @description Function for estimating the constants in the estimation formula

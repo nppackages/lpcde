@@ -7,7 +7,7 @@
 \method{vcov}{lpcde}(object, ...)
 }
 \arguments{
-\item{object}{Class "lpdensity" object, obtained by calling \code{\link{lpcde}}.}
+\item{object}{Class "lpcde" object, obtained by calling \code{\link{lpcde}}.}
 
 \item{...}{Additional options.}
 }

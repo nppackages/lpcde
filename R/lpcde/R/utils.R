@@ -38,94 +38,9 @@ mvec <- function(n, d) {
 #' @examples poly_base(x = 2, p = 5)
 #' @export
 poly_base <- function(x, p) {
-  # adjust type of input
-  x <- as.matrix(x)
-  # separate univariate and multivariate x case
-  if (length(x) == 1) {
-    # vector of ones (of length p) times x
-    # change power function to go from 0 to p instead of 1 to p
-    v <- matrix(rep(t(x), p), ncol = p, byrow = FALSE)
-    v <- cbind(c(rep(1, nrow(x))), v)
-    a <- 0:(ncol(v) - 1)
-
-    # numerator of polynomial basis
-    num <- matrix(1L, nrow = length(x), ncol = p + 1)
-    for (i in 1:p) {
-      num[, i + 1] <- num[, i] * x
-    }
-
-    # denominator of polynomial basis
-    denom <- factorial(c(0:p))
-
-    return(num / denom)
-  } else {
-    if (p >= 5) {
-      stop("Not implementable for multivariate polynomials of order greater than 4.")
-    } else {
-      # multivariate x case
-      # generate matrix of pure exponents
-      v <- matrix(rep(t(x), p), ncol = p, byrow = FALSE)
-      a <- 0:(ncol(v) - 1)
-      num <- matrix(1L, nrow = length(x), ncol = p + 1)
-      for (i in 1:p) {
-        num[, i + 1] <- num[, i] * x
-      }
-      num <- as.matrix(num[, -1])
-      # initialize polynomial vector expansion with 1 (x^0)
-      polyvec <- 1L
-      if (p >= 1) {
-        polyvec <- c(polyvec, num[, 1])
-      }
-      if (p >= 2) {
-        polyvec <- c(polyvec, num[, 2] / matrix(factorial(2), nrow = length(num[, 2]), ncol = 1))
-        # higher order polynomial expansion terms
-        for (m in 2:p) {
-          # get all combinations of numbers that add up to m
-          factor_set <- print_all_sumC(m)
-          # identify number of combinations
-          list_length <- length(factor_set)
-          # loop through combinations and evaluate for each x
-          for (k in 1:list_length) {
-            powers <- factor_set[[k]]
-            freq <- table(powers)
-            prod_val <- 0
-            prod_sub_val <- list()
-            keepind <- vector()
-            for (j in 1:length(freq)) {
-              if (freq[[j]] > 1) {
-                if (freq[[j]] <= length(num[, j])) {
-                  # this does n choose k
-                  prod_sub_val[[j]] <- utils::combn(num[, j], freq[[j]], prod)
-                } else {
-                }
-              } else {
-                # this keeps indexes for exapnsion
-                keepind <- c(keepind, powers[j])
-              }
-            }
-            if (length(keepind) > 0) {
-              keepvectors <- list()
-              for (l in 1:length(keepind)) {
-                keepvectors[[l]] <- num[, keepind[l]]
-              }
-              keepvectors <- as.data.frame(keepvectors)
-              comb <- purrr::cross_df(keepvectors)
-              if (length(prod_sub_val) > 0) {
-                prod_sub_val <- as.data.frame(append(prod_sub_val, comb))
-                prod_val <- apply(purrr::cross_df(prod_sub_val), 1, prod)
-              } else {
-                prod_val <- apply(comb, 1, prod)
-              }
-            } else {
-              prod_val <- unlist(prod_sub_val)
-            }
-            polyvec <- c(polyvec, prod_val / matrix(factorial(m), nrow = length(prod_val), ncol = 1))
-          }
-        }
-      }
-    }
-    return(polyvec)
-  }
+  E <- .powers(length(x), .check_order(p, if (length(x) > 1) 4 else 20))
+  v <- apply(E, 1, function(k) prod(as.numeric(x)^k / factorial(k)))
+  if (length(x) == 1) matrix(v, nrow = 1) else v
 }
 
 #' @title Unit basis vector
@@ -139,74 +54,8 @@ poly_base <- function(x, p) {
 #' @examples basis_vec(x = 2, p = 5, mu = 1)
 #' @export
 basis_vec <- function(x, p, mu) {
-  if (length(x) == 1) {
-    e_y <- matrix(0L, nrow = p + 1, ncol = 1)
-    e_y[mu + 1] <- 1
-    return(e_y)
-  } else {
-    num <- matrix(1L, nrow = length(x), ncol = p + 1)
-    for (i in 1:p) {
-      num[, i + 1] <- num[, i] * x
-    }
-    num <- as.matrix(num[, -1])
-    e_mu <- matrix(0L, nrow = length(num[, 1]) + 1, ncol = 1)
-    if (mu == 0) {
-      e_mu[1] <- 1
-    } else if (mu == 1) {
-      e_mu <- matrix(1L, nrow = length(num[, 1]) + 1, ncol = 1)
-      e_mu[1] <- 0
-    }
-    if (p >= 2) {
-      if (mu == 2) {
-        e_mu <- c(e_mu, matrix(1L, nrow = length(num[, 2]), ncol = 1))
-      } else {
-        e_mu <- c(e_mu, matrix(0L, nrow = length(num[, 2]), ncol = 1))
-      }
-      for (m in 2:p) {
-        factor_set <- print_all_sumC(m)
-        list_length <- length(factor_set)
-        for (k in 1:list_length) {
-          powers <- factor_set[[k]]
-          freq <- table(powers)
-          prod_val <- 0
-          prod_sub_val <- list()
-          keepind <- vector()
-          for (j in 1:length(freq)) {
-            if (freq[[j]] > 1) {
-              if (freq[[j]] <= length(num[, j])) {
-                prod_sub_val[[j]] <- utils::combn(num[, j], freq[[j]], prod)
-              } else {
-              }
-            } else {
-              keepind <- c(keepind, powers[j])
-            }
-          }
-          if (length(keepind) > 0) {
-            keepvectors <- list()
-            for (l in 1:length(keepind)) {
-              keepvectors[[l]] <- num[, keepind[l]]
-            }
-            keepvectors <- as.data.frame(keepvectors)
-            comb <- purrr::cross_df(keepvectors)
-            if (length(prod_sub_val) > 0) {
-              prod_sub_val <- as.data.frame(append(prod_sub_val, comb))
-              prod_val <- apply(purrr::cross_df(prod_sub_val), 1, prod)
-            } else {
-              prod_val <- apply(comb, 1, prod)
-            }
-          } else {
-            prod_val <- unlist(prod_sub_val)
-          }
-          if (mu == m) {
-            e_mu <- c(e_mu, matrix(1L, nrow = length(prod_val), ncol = 1))
-          } else {
-            e_mu <- c(e_mu, matrix(0L, nrow = length(prod_val), ncol = 1))
-          }
-        }
-      }
-    }
-    return(e_mu)
-  }
+  E <- .powers(length(x), .check_order(p, if (length(x) > 1) 4 else 20))
+  matrix(as.numeric(rowSums(E) == .check_order(mu, p)))
 }
 
 #' @title Lp integral (Internal Function)
@@ -269,3 +118,67 @@ kernel_eval <- function(x, kernel_type) {
 #' @param m Matrix
 #' @keywords internal
 check_inv <- function(m) class(try(solve(m), silent = T)) == "matrix"
+
+.check_order <- function(v, limit = 20) {
+  if (!is.numeric(v) || length(v) != 1 || !is.finite(v) || v != floor(v) || v < 0 || v > limit)
+    stop("Invalid derivative or polynomial order.")
+  v
+}
+
+.flag <- function(v) {
+  if (!is.logical(v) || length(v) != 1 || is.na(v)) stop("Expected TRUE or FALSE.")
+  v
+}
+
+.powers <- function(d, p) {
+  if (!d) stop("At least one covariate is required.")
+  degree <- function(d, k) {
+    if (d == 1) return(matrix(k, 1, 1))
+    if (k == 0) return(matrix(0, 1, d))
+    do.call(rbind, lapply(k:0, function(j) cbind(j, degree(d - 1, k - j))))
+  }
+  do.call(rbind, lapply(0:p, function(k) {
+    E <- degree(d, k)
+    E[order(rowSums(E > 0)), , drop = FALSE]
+  }))
+}
+
+.sample_inputs <- function(x_data, y_data, x, y_grid, ng, grid_spacing, p, q, mu, nu,
+                           kernel_type, bw = NULL) {
+  X <- as.matrix(x_data)
+  y <- as.matrix(y_data)
+  if (!is.numeric(X) || !is.numeric(y) || ncol(y) != 1 || nrow(y) != nrow(X) || !ncol(X))
+    stop("Supply one numeric outcome and at least one numeric covariate per row.")
+  keep <- stats::complete.cases(X, y)
+  if (any(!keep)) warning(sum(!keep), " incomplete rows omitted.")
+  X <- X[keep, , drop = FALSE]
+  y <- y[keep, 1]
+  if (length(y) < 2 || any(!is.finite(X)) || any(!is.finite(y)))
+    stop("At least two finite observations are required.")
+  if (stats::sd(y) <= 0 || any(apply(X, 2, stats::sd) <= 0))
+    stop("Each variable must have positive sample standard deviation.")
+  if (is.null(x)) x <- apply(X, 2, stats::median)
+  if (!is.numeric(x) || length(x) != ncol(X) || any(!is.finite(x)))
+    stop("Supply one finite evaluation point per covariate.")
+  if (!grid_spacing %in% c("", "even", "es", "quantile")) stop("Invalid grid spacing.")
+  if (is.null(y_grid)) {
+    if (is.null(ng)) ng <- if (length(bw) > 1) length(bw) else 19
+    if (.check_order(ng, Inf) < 1) stop("ng must be a positive integer.")
+    lim <- stats::quantile(y, c(.1, .9))
+    y_grid <- if (grid_spacing == "quantile") {
+      stats::quantile(y, seq(.1, .9, length.out = ng))
+    } else seq(lim[1], lim[2], length.out = ng)
+  }
+  if (!is.numeric(y_grid) || !length(y_grid) || any(!is.finite(y_grid)) ||
+      (is.matrix(y_grid) && min(dim(y_grid)) > 1)) stop("Expected a nonempty finite grid vector.")
+  if (is.null(p)) p <- if (is.null(mu)) 2 else mu + 1
+  if (is.null(q)) q <- if (is.null(nu)) 1 else nu + 1
+  if (is.null(mu)) mu <- min(1, p)
+  if (is.null(nu)) nu <- 0
+  if (.check_order(mu) > .check_order(p) ||
+      .check_order(nu) > .check_order(q, if (ncol(X) > 1) 4 else 20))
+    stop("Derivative order cannot exceed polynomial order.")
+  kernel <- match.arg(tolower(kernel_type[1]), c("epanechnikov", "triangular", "uniform"))
+  list(x_data = X, y_data = y, x = as.vector(x), y_grid = as.vector(y_grid),
+       p = p, q = q, mu = mu, nu = nu, kernel_type = kernel)
+}

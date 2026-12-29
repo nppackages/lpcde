@@ -7,7 +7,7 @@
 lpbwcde(
   y_data,
   x_data,
-  x,
+  x = NULL,
   y_grid = NULL,
   p = NULL,
   q = NULL,
@@ -21,14 +21,14 @@ lpbwcde(
 )
 }
 \arguments{
-\item{y_data}{Numeric matrix/data frame, the raw data of independent.}
+\item{y_data}{Numeric outcome vector or one-column matrix. Incomplete rows are omitted jointly.}
 
 \item{x_data}{Numeric matrix/data frame, the raw data of covariates.}
 
 \item{x}{Numeric, specifies the evaluation point in the x-direction. Default is median of the dataset.}
 
-\item{y_grid}{Numeric, specifies the grid of evaluation points. When set to default, grid points
-will be chosen as 0.05-0.95 percentiles of the data, with a step size of 0.05.}
+\item{y_grid}{Numeric grid in original outcome units. The default is 19 evenly spaced
+points from the tenth to the ninetieth sample percentile.}
 
 \item{p}{Nonnegative integer, specifies the order of the local polynomial for \code{Y} used to
 construct point estimates. (Default is \code{2}.)}
@@ -42,23 +42,23 @@ construct point estimates. (Default is \code{1}.)}
 
 \item{mu}{Nonnegative integer, specifies the derivative with respect to \code{Y} of the
 distribution function to be estimated. \code{0} for the distribution function,
-\code{1} (default) for the density funtion, etc.}
+\code{1} (default) for the density function, etc.}
 
-\item{nu}{Nonnegative integer, specifies the derivative with respect to \code{X} of the
-distribution function to be estimated.}
+\item{nu}{Nonnegative total derivative order in the covariates (default 0).
+For multiple covariates the result sums each partial derivative of this total
+order once, expressed in the original coordinates.}
 
 \item{kernel_type}{String, specifies the kernel function, should be one of
 \code{"triangular"}, \code{"uniform"} or \code{"epanechnikov"}.}
 
-\item{bw_type}{String, specifies the method for data-driven bandwidth selection. This option will be
-ignored if \code{bw} is provided. Implementable with \code{"mse-rot"} (default, mean squared error-optimal
-bandwidth selected for each grid point)}
+\item{bw_type}{Gaussian-reference rule of thumb. Use \code{"imse-rot"} (default)
+for one common bandwidth or \code{"mse-rot"} for a bandwidth at each point.}
 
-\item{regularize}{Boolean (default TRUE). Option to regularize bandwidth selection to have atleast
-20+max(p, q)+1 datapoints when evaluating the estimator.}
+\item{regularize}{Logical, default TRUE. Apply separate lower bounds using
+20 plus the number of coefficients in each local regression, capped at sample size.}
 }
 \value{
-\item{BW}{A matrix containing (1) \code{y_grid} (grid point), (2) \code{bw} (bandwidth)}
+\item{BW}{A matrix containing (1) \code{y_grid} (grid point), (2) \code{bw} (bandwidth) and (3) \code{nh} (joint window count)}
 \item{opt}{A list containing options passed to the function.}
 }
 \description{
@@ -70,6 +70,14 @@ Companion command: \code{\link{lpcde}} for estimation and robust bias-corrected 
 
 Related \code{Stata} and \code{R} packages useful for nonparametric estimation and inference are
 available at \url{https://nppackages.github.io/}.
+}
+\details{
+Bandwidths are in sample standard deviations of each variable.
+The Gaussian reference fits a linear conditional mean with constant residual variance.
+Pilot local polynomial weights estimate the first omitted Taylor terms and
+the variance from nested outcome indicators. A log-scale search minimizes
+their approximate mean squared error pointwise or averaged over the grid.
+If the reference is degenerate the pilot is used with a warning.
 }
 \examples{
 # Generate a random sample

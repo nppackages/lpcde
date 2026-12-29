@@ -1,5 +1,5 @@
 {smcl}
-{* *!version 1.0.0 2026-05-21}{...}
+{* *!version 1.1.0 2026-12-29}{...}
 
 {title:Title}
 
@@ -38,7 +38,7 @@ The first variable is the outcome and all remaining variables are conditioning c
 {marker options}{...}
 {title:Options}
 
-{p 4 8}{opt grid(var)} specifies the y-grid for bandwidth selection. When omitted, the R package default grid is used.{p_end}
+{p 4 8}{opt grid(var)} specifies the y-grid for bandwidth selection. When omitted, the default is 19 equally spaced points between the tenth and ninetieth outcome percentiles.{p_end}
 
 {p 4 8}{opt xeval(numlist)} specifies the conditioning value. The list must contain one number for each conditioning covariate. When omitted, componentwise medians are used.{p_end}
 
@@ -52,11 +52,13 @@ The first variable is the outcome and all remaining variables are conditioning c
 
 {p 4 8}{opt ng(#)} and {opt gridspacing(Spacing)} control automatic grid generation when {cmd:grid()} is omitted. {cmd:gridspacing(quantile)} requests quantile spacing.{p_end}
 
-{p 4 8}{opt noregularize} suppresses the local sample size regularization used by the default bandwidth selector.{p_end}
+{p 4 8}Each bandwidth multiplies the sample standard deviation of each variable. The grid uses original units and {cmd:nh} counts joint window observations. A linear conditional Gaussian reference and local pilot weights approximate the leading bias and variance. Minimize their implied mean squared error at each point or, by default, averaged over the grid. A degenerate reference triggers a warning and a pilot fallback.{p_end}
+
+{p 4 8}{opt noregularize} suppresses the local sample size regularization used by the default bandwidth selector. Each window targets 20 plus the number of coefficients for that stage, capped at the sample size.{p_end}
 
 {p 4 8}{opt genvars(prefix)} stores double-precision results in variables named {it:prefix}{cmd:_grid}, {it:prefix}{cmd:_bw}, and {it:prefix}{cmd:_nh}.{p_end}
 
-{p 4 8}{opt rgrid(var)} displays rows nearest to the supplied y-grid. {opt rindex(var)} displays rows nearest to supplied row indices.{p_end}
+{p 4 8}{opt rgrid(var)} displays rows nearest to the supplied y-grid. {opt rindex(var)} selects the supplied integer row indices.{p_end}
 
 {p 4 8}{opt separator(#)} draws a separator line after every {it:#} rows in the display.{p_end}
 

@@ -1,7 +1,7 @@
 Package: lpcde
 Type: Package
 Title: Boundary Adaptive Local Polynomial Conditional Density Estimator
-Version: 1.0.0
+Version: 1.1.0
 Authors@R: c(
     person("Matias D.", "Cattaneo", email = "matias.d.cattaneo@gmail.com", role = c("aut", "cre")),
     person("Rajita", "Chandak", email = "rajita.chandak@gmail.com", role = "aut"),
@@ -22,11 +22,8 @@ Roxygen: list(markdown = TRUE)
 Imports:
     Rcpp (>= 0.12.8),
     ggplot2,
-    purrr,
     MASS,
-    mvtnorm,
     combinat,
-    Matrix,
     Rdpack,
     stats
 RdMacros:

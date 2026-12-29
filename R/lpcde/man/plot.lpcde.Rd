@@ -70,10 +70,8 @@ For other options, see the instructions for \code{ggplot2} . If
 more than one is provided, they will be applied to each data series
 accordingly.}
 
-\item{y_grid}{Numeric vector, specifies a subset of grid points
-to plot point estimates. This option is effective only if \code{type} is \code{"points"} or
-\code{"both"}; or if \code{CItype} is \code{"ebar"} or
-\code{"all"}.}
+\item{y_grid}{Optional numeric vector of grid values to plot. Uniform bands
+are computed over the displayed estimable points.}
 
 \item{CItype}{String, one of \code{"region"} (shaded region, default), \code{"line"} (dashed lines),
 \code{"ebar"} (error bars), \code{"all"} (all of the previous) or \code{"none"} (no confidence region),

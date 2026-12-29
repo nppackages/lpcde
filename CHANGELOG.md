@@ -2,6 +2,15 @@
 
 Notable project changes are listed from newest to oldest.
 
+## 2026-12-29 - Version 1.1.0
+
+- Corrected the two-stage estimator in R, Python and Stata. The second regression uses the entire outcome window, and the conditional CDF includes ties.
+- Changed both supplied and selected bandwidths to units of each variable's sample standard deviation. Review saved bandwidths before reusing earlier analyses. Both automatic selectors now use a common conditional Gaussian reference.
+- Corrected multivariate polynomial terms, original-unit derivatives, joint window counts and handling of incomplete observations.
+- Implemented fixed-scale delete-one jackknife covariance and simultaneous inference over estimable grid points. Sparse windows trigger a warning. Unidentified estimates and standard errors are missing.
+- Applied density constraints to both polynomial orders and all deletion replicates. Normalization uses trapezoidal integration over the supplied grid.
+- Fixed R native routine registration for R-devel and aligned plots, reported subsets and covariance output across implementations.
+
 ## 2026-05-21 - Version 1.0.0
 
 - Added a GitHub Actions workflow for PyPI Trusted Publishing of the Python package on published releases and version tags.
